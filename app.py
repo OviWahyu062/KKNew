@@ -645,129 +645,195 @@ def contoh():
     return d
 
 
-# Antarmuka Streamlit
+# Antarmuka dan format angka
+import base64
+from html import escape
+BULAN="Januari Februari Maret April Mei Juni Juli Agustus September Oktober November Desember".split()
+def angka_id(v,n=2):
+    return f"{v:,.{n}f}".translate(str.maketrans(",.",".,"))
+def rupiah(v):
+    return "Rp"+angka_id(v)
+def singkat(v):
+    unit,skala=next((u,s) for u,s in [('miliar',1e9),('juta',1e6),('ribu',1e3),('',1)] if abs(v)>=s or s==1)
+    return "Rp"+angka_id(v/skala,2 if skala>1 else 0)+" "+unit
+def periode(d):
+    return f"{d.day} {BULAN[d.month-1]} {d.year}"
+def html(x):
+    st.markdown(x,unsafe_allow_html=True)
+def gaya():
+    html("""<style>
+    .stApp{background:#f4f7fa;color:#152f46}
+    [data-testid=stHeader]{background:#f4f7faf0}
+    .stMainBlockContainer{max-width:1320px;padding:3.9rem 3.8vw 4rem}
+    .stApp h1,.stApp h2,.stApp h3{color:#112f46;letter-spacing:-.03em}
+    .stApp h3{font-size:1.25rem;padding:0 0 .25rem}
+    .stApp p,.stApp label{line-height:1.5}
+    [data-testid=stCaptionContainer] p{color:#52687b;font-size:.9rem}
+    [data-testid=stVerticalBlockBorderWrapper], [data-testid=stExpander] details{background:white;border:1px solid #dce5ed;border-radius:16px}
+    [data-testid=stVerticalBlockBorderWrapper]{padding:1.35rem}
+    [data-testid=stExpander] summary{padding:.8rem 1rem}
+    [data-testid=stFileUploaderDropzone]{border:1.5px dashed #86bcb9;background:#f4fbfa;border-radius:12px;padding:1.25rem}
+    .stApp button[kind=primary]{background:#086c66;border-color:#086c66;color:white;min-height:2.9rem}
+    .stApp button[kind=primary]:hover{background:#04534e}
+    .stApp button[kind=secondary],.stApp button[kind=secondaryFormSubmit]{background:white;color:#143550;border-color:#ccdae3}
+    .stApp button{border-radius:9px;font-weight:600}
+    .stApp [data-baseweb=select]>div,.stApp [data-baseweb=input]{background:#f4f7fa;border-color:#d8e3ea;color:#152f46}
+    .mast{display:flex;align-items:center;gap:12px;margin:0 0 5px;color:#12364d}
+    .mast strong{font-size:23px;font-weight:900;letter-spacing:.04em}
+    .mast span{font-size:14px;border-left:1px solid #bccbd4;padding-left:14px;color:#52687b}
+    .mast small{margin-left:auto;font-weight:650;color:#126861;font-size:13px}
+    .hero{display:flex;align-items:center;justify-content:space-between;position:relative;overflow:hidden;background:radial-gradient(ellipse at 96% 65%,#125569,transparent 55%),linear-gradient(115deg,#0d253f,#103950);border-radius:18px;padding:32px 40px;color:white;min-height:180px}
+    .hero .eyebrow{color:#79e0c9;letter-spacing:.13em;font-weight:700;font-size:12px}
+    .hero .judul{font-size:clamp(27px,3vw,40px);font-weight:730;letter-spacing:-.038em;line-height:1.2;margin:8px 0}
+    .hero .teks{color:#d5e6f0;line-height:1.5;font-size:16px;max-width:580px}
+    .hero img{width:30%;max-width:305px;height:172px;object-fit:contain;margin:-25px 0}
+    .statgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+    .stat{background:white;border-radius:14px;padding:18px 20px;border:1px solid #dce5ed;min-width:0}
+    .stat b{display:block;font-size:clamp(19px,1.85vw,27px);letter-spacing:-.04em;line-height:1.2;margin:10px 0 6px}
+    .stat small,.hbar small{font-size:13px;color:#52687b}
+    .stat .lab{font-size:14px;font-weight:600;color:#39566a}
+    .stat:first-child{background:#113550;color:#fff;border-color:#113550}
+    .stat:first-child .lab,.stat:first-child small{color:#c1e7ea}
+    .hbar{padding-bottom:17px}.hbar .row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:14px}
+    .hbar .track{margin:6px 0 0;height:8px;border-radius:4px;background:#eaf0f5;overflow:hidden}
+    .st-key-nav [role=radiogroup]{display:flex;flex-wrap:wrap;gap:4px;padding:5px;background:#e2ebf1;border-radius:12px}
+    .st-key-nav [role=radiogroup] label{margin:0;justify-content:center;padding:7px 11px;border-radius:8px;flex-grow:1}
+    .st-key-nav [role=radiogroup] label>div:first-child:not(:has(p)){position:absolute;opacity:0}
+    .st-key-nav [role=radiogroup] label p{font-size:14px;font-weight:600;color:#38536a}
+    .st-key-nav [role=radiogroup] label:has(input:checked){background:#fff;box-shadow:0 1px 4px #1831481a}
+    .st-key-nav [role=radiogroup] label:has(input:checked) p{color:#046a62}
+    .st-key-nav [role=radiogroup] label:focus-within{outline:2px solid #188778}
+    @media(max-width:930px){.statgrid{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:680px){.hero img,.mast span{display:none}.hero{padding:22px;min-height:0}.hero .teks{font-size:14px}.statgrid{gap:8px}.stat{padding:13px 10px}.stat b{font-size:17px}.stat .lab,.stat small{font-size:12px}.stMainBlockContainer{padding:3.8rem 14px 3rem}.st-key-nav [role=radiogroup] label{padding:6px}.st-key-nav [role=radiogroup] label p{font-size:13px}[data-testid=stVerticalBlockBorderWrapper]{padding:1rem}}
+    @media(prefers-color-scheme:dark){.stApp{color-scheme:light}.stApp label p,.stApp [data-testid=stMarkdownContainer]>p,.stApp [data-baseweb] input,.stApp [data-baseweb=select] span{color:#16334a}.stApp button[kind=primary] p{color:white}}
+    
+    .hero,.statgrid{margin-bottom:18px}
+    [class*="st-key-panel_"]{background:#fff!important;border-radius:16px!important;padding:1.3rem!important;border:1px solid #dae5ed!important}
+    .st-key-nav [role=radiogroup] label>div:not(:has(p)){display:none!important}
+    .st-key-nav [role=radiogroup]{width:100%;margin-bottom:6px}
+    .st-key-nav [role=radiogroup] label>div:has(p){margin:0!important;padding:0!important}
+    .st-key-nav label[data-baseweb=radio]>div:first-child{width:0!important;height:0!important;overflow:hidden!important;margin:0!important}
+    .st-key-nav [role=radiogroup] label:hover{background:#f0f6f9}
+    .st-key-panel_demo hr{margin:0.6rem 0}
+    [data-testid=stCaptionContainer] p{color:#4f6476!important}
+    @media(min-width:950px){.st-key-panel_age,.st-key-panel_trend{min-height:385px}.st-key-panel_demo,.st-key-panel_inputs{min-height:370px}}
+    @media(max-width:680px){[class*="st-key-panel_"]{padding:1rem!important}.hero,.statgrid{margin-bottom:12px}}
+    </style>""")
+def seni():
+    # Isometrik rak persediaan
+    svg="""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 185">
+    <defs><pattern id="grid" width="60" height="30" patternUnits="userSpaceOnUse"><path d="M0 0L60 30M0 30L60 0" stroke="#92e6e1" stroke-opacity=".19" /></pattern></defs>
+    <rect width="320" height="185" fill="url(#grid)"/>
+    <path d="M48 117l110-54 110 54v8l-110 55-110-55Z" fill="#0b273e" stroke="#7fcfc7"/>
+    <path d="M48 117l110-54 110 54-110 55Z" fill="#246579" stroke="#7fcfc7"/>"""
+    for x,y,c in [(158,33,0),(109,57,0),(207,57,1),(158,81,0),(158,0,1),(109,24,0)]:
+        top,left,right=('#ffd597','#efa450','#c7762e') if c else ('#9cf4df','#46bcb0','#218880')
+        svg+=f'<g transform="translate({x},{y+13})"><path fill="{top}" d="M0 0l45 22-45 22-45-22Z"/><path fill="{left}" d="M-45 22L0 44v31l-45-22Z"/><path fill="{right}" d="M45 22L0 44v31l45-22Z"/><path fill="#fff" opacity=".58" d="M-26 13l45 22v10l9-5V30L-17 8Z"/><path stroke="#fff" stroke-width="3" d="M-37 45l14 7"/></g>'
+    return base64.b64encode((svg+'</svg>').encode()).decode()
+def bar(label,v,p,color):
+    html(f'<div class="hbar"><div class="row"><span>{escape(label)}</span><b>{singkat(v)} &nbsp;<small>{angka_id(p*100,1)}%</small></b></div><div class="track"><div style="height:100%;background:{color};width:{max(0,min(p*100,100))}%"></div></div></div>')
+def tampil(d):
+    import pandas as pd
+    v=d.head(1500).copy()
+    if set(v.columns)==set(['Awal','Bulan','Masuk','Keluar','Akhir','Perubahan']):
+        v=v[['Bulan','Awal','Masuk','Keluar','Akhir','Perubahan']]
+    for c in v:
+        if c in ('Perubahan','Capaian','Proporsi'):
+            v[c]=v[c].map(lambda x:angka_id(x*100,2)+'%' if pd.notna(x) else 'N/A')
+        elif c=='Bulan':
+            v[c]=v[c].map(lambda x:BULAN[int(x)-1])
+        elif c=='Tahun':
+            v[c]=v[c].astype('Int64')
+        elif pd.api.types.is_float_dtype(v[c]):
+            v[c]=v[c].map(lambda x:angka_id(x) if pd.notna(x) else '')
+    st.dataframe(v,hide_index=True,width="stretch",height=min(482,38+35*max(len(v),1)))
+    if len(d)>1500:st.caption('Pratinjau 1.500 baris. File unduhan mencakup semua hasil filter.')
 def main():
-    st.set_page_config(page_title="Persediaan | BIMA", layout="wide")
-    print("BIMA 1.1 | Memulai antarmuka",flush=True)
-    st.markdown(
-        """<style>
-    .block-container{max-width:1440px;padding-top:2.3rem}
-    [data-testid="stMetric"]{padding:1rem;border:1px solid #d1dfde;border-radius:14px}
-    [data-testid="stMetricValue"]{font-size:1.65rem}
-    </style>""",
-        unsafe_allow_html=True,
-    )
-
-
-    st.title("Monitoring persediaan")
-    st.caption("BIMA · Versi 1.1 · Halaman siap")
-    def rupiah(x):
-        return "Rp" + f"{x:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
-
-
-    def singkat(x):
-        return (
-            ("Rp " + f"{x/1e9:.2f}".replace(".", ",") + " M")
-            if abs(x) >= 1e9
-            else rupiah(x)
-        )
-
-
-    def tampil(d):
-        st.dataframe(d.head(1500), hide_index=True, width="stretch")
-        if len(d) > 1500:
-            st.caption(
-                f"Pratinjau 1.500 dari {len(d):,} baris. Unduhan mencakup seluruh baris."
-            )
-
-
-    def bersih():
-        ss.versi = ss.get("versi", 0) + 1
-        for key in (
-            "data",
-            "hasil",
-            "tanggal",
-            "unduh",
-            "buku",
-            "rencana",
-            "editor",
-            "pilihan",
-        ):
-            st.session_state.pop(key, None)
-
-
-    ss = st.session_state
-    with st.sidebar:
-        st.subheader("BIMA  /  Persediaan")
-        st.caption("DATA ENTRY  •  LAPORAN BULANAN")
-        mode = st.radio("Sumber", ["Workbook atau template", "Simulasi"], on_change=bersih)
-        cut = st.date_input(
-            "Tanggal cut off", dt.date(2026, 11, 30), format="DD/MM/YYYY", on_change=bersih
-        )
-        files = []
-        if mode == "Simulasi":
-            st.info("Data fiktif untuk November 2026.")
-        else:
-            files = st.file_uploader(
-                "Unggah Excel", type=["xlsx"], accept_multiple_files=True, on_change=bersih
-            )
-            st.caption(
-                "Unggah kelima workbook atau template. Gunakan data perusahaan hanya pada server yang disetujui."
-            )
-        load = st.button(
-            "Baca dan proses",
-            type="primary",
-            width="stretch",
-            disabled=not files and mode != "Simulasi",
-        )
-        if st.checkbox("Tampilkan unduhan template"):
-            try:
+    st.set_page_config(page_title="BIMA | Monitoring persediaan",layout="wide")
+    gaya()
+    ss=st.session_state
+    def reset():
+        for k in ('hasil','data','unduh','pilihan','nav','cut','sim'):
+            ss.pop(k,None)
+        ss.versi=ss.get('versi',0)+1
+    ready='hasil' in ss
+    html('<div class="mast"><strong>BIMA</strong><span>Manajemen persediaan</span><small>'+('Simulasi · ' if ss.get('sim') else '')+(periode(ss.cut) if ready else 'Laporan bulanan')+'</small></div>')
+    if not ready:
+        html(f'<div class="hero"><div><div class="eyebrow">PERSEDIAAN &nbsp; / &nbsp; PT BIMA</div><div class="judul">Monitoring persediaan</div><div class="teks">Pantau pergerakan stok, umur material, dan capaian penyerapan di setiap area.</div></div><img alt="" src="data:image/svg+xml;base64,{seni()}"></div>')
+        a,b=st.columns([1.48,1],gap="medium")
+        with a.container(border=True,key="panel_inputs"): 
+            st.subheader("Buat laporan")
+            cut=st.date_input("Tanggal posisi stok",dt.date(2026,11,30),format="DD/MM/YYYY")
+            files=st.file_uploader("File Excel",type=["xlsx"],accept_multiple_files=True)
+            st.caption("Gunakan satu file input gabungan atau pilih kelima workbook asli sekaligus.")
+            load=st.button("Proses laporan",type="primary",width="stretch",disabled=not files,icon=":material/analytics:")
+        with b.container(border=True,key="panel_demo"): 
+            st.subheader("Coba dengan data contoh")
+            st.write("Lihat dashboard November 2026 dengan data fiktif sebelum mengunggah file perusahaan.")
+            demo=st.button("Buka simulasi",icon=":material/play_circle:",width="stretch")
+            st.divider()
+            st.markdown("**Template dan panduan**")
+            if st.checkbox("Siapkan template Excel"):
                 @st.cache_data(show_spinner=False)
-                def template_statis():
-                    return ekspor(kosong(), True), ekspor(contoh(), True)
-                blank, demo = template_statis()
-                st.download_button("Template input kosong", blank, "Template_input.xlsx")
-                st.download_button("Contoh pengisian", demo, "Simulasi_November.xlsx")
-            except ImportError as exc:
-                st.error(f"Periksa requirements.txt. Modul {exc.name} belum tersedia.")
-        st.caption(
-            "Data kerja hanya disimpan selama sesi berjalan. Unduh hasil sebelum menutup aplikasi."
-        )
-    st.caption("Posisi per " + cut.strftime("%d/%m/%Y") + "   •   Rupiah   •   M = miliar")
-    if load:
-        bersih()
-        try:
-            with st.status("Menyiapkan sumber", expanded=True) as status:
-                ss.data = contoh() if mode == "Simulasi" else baca(files, st.write)
-                st.write("Mencocokkan transaksi dan menghitung saldo")
-                ss.hasil = hitung(ss.data, cut)
-                status.update(label="Pengolahan selesai", state="complete", expanded=False)
-        except Exception as e:
-            st.error(f"Periksa format dan periode data. {e}")
-    if "data" not in ss:
-        st.subheader("Mulai dari sumber data")
-        st.write(
-            "Pilih tanggal yang sama dengan posisi MB5B. Unggah data di panel kiri, lalu tekan **Baca dan proses**. Untuk mencoba alurnya, pilih **Simulasi**."
-        )
-        for c, title, body in zip(
-            st.columns(3),
-            ["01   Stok dan mutasi", "02   Umur dan pengadaan", "03   Kinerja dan rencana"],
-            [
-                "MB5B, MB51, master material, plant, dan saldo awal tahun.",
-                "Riwayat penerimaan, lokasi, CENTRA, ME5A dan ZMM078.",
-                "Saldo lama, target, saldo nonpenyelenggara, rencana, tren dan minimum stok.",
-            ],
-        ):
-            with c.container(border=True):
-                st.markdown("**" + title + "**")
-                st.write(body)
-        if st.checkbox("Tampilkan peta sheet dan kolom template"):
-            for name, (sheet, _, _, cols) in S.items():
-                st.markdown(f"**Input_{name}** · {sheet}")
-                st.caption(cols)
-        print("BIMA 1.1 | Halaman awal siap",flush=True)
-        st.stop()
-    with st.expander("Data entry dan koreksi sumber", expanded="hasil" not in ss):
+                def template():
+                    return ekspor(kosong(),True),ekspor(contoh(),True)
+                t,u=template()
+                st.download_button("Template kosong",t,"Template_input.xlsx")
+                st.download_button("Contoh pengisian",u,"Simulasi_November.xlsx")
+            with st.expander("Lihat sumber dan kolom"):
+                for name,(sheet,_,_,cols) in S.items():
+                    st.markdown(f"**Input_{name}** · {sheet}")
+                    st.caption(cols)
+        st.caption("Simpan hasil sebelum menutup halaman. Gunakan server yang disetujui perusahaan untuk data internal.")
+        if load or demo:
+            try:
+                with st.status("Membaca sumber data",expanded=True) as status:
+                    cut=dt.date(2026,11,30) if demo else cut
+                    data=contoh() if demo else baca(files,st.write)
+                    status.update(label="Menghitung saldo dan mencocokkan transaksi")
+                    result=hitung(data,cut)
+                    ss.update(data=data,hasil=result,cut=cut,sim=demo)
+                    status.update(label="Laporan siap",state="complete",expanded=False)
+                st.rerun()
+            except Exception as e:st.error(f"Periksa periode dan format sumber. {e}")
+        return
+    r=ss.hasil
+    cut=ss.cut
+    last=r["Mutasi bulanan"].iloc[-1]
+    a,b=st.columns([4,1])
+    with a:html('<div style="font-size:clamp(24px,3vw,34px);letter-spacing:-.035em;font-weight:730">Monitoring persediaan</div>')
+    with b:
+        with st.popover("Ganti data",icon=":material/swap_horiz:",width="stretch"):
+            st.write("Unduh hasil yang ingin disimpan. Membuka sesi baru akan menghapus perubahan sesi ini.")
+            st.button("Mulai sesi baru",on_click=reset)
+    if any(r['Kontrol'].Catatan.str.startswith('Sumber kosong')):st.warning("Sumber belum lengkap. Periksa data yang kosong di menu Pemeriksaan.")
+    if abs(last.Akhir-r['Inventory'].Nilai.sum())>1:st.error("Saldo mutasi dan MB5B berbeda. Periksa periode dan saldo awal.")
+    if cut.day!=calendar.monthrange(cut.year,cut.month)[1]:st.warning("Posisi stok belum mencapai akhir bulan.")
+    lama=r['Umur'].loc[r['Umur'].Umur=='>1 tahun','Jumlah'].sum()
+    rasio=lama/r['Umur'].Jumlah.sum() if r['Umur'].Jumlah.sum() else 0
+    ra=r['Kinerja area']
+    target=ra.Target.sum()
+    kartu=[('Saldo akhir',last.Akhir,f"{angka_id(last.Perubahan*100)}% dari awal bulan"),('Stok di atas 1 tahun',lama,f"{angka_id(rasio*100)}% dari nilai stok"),('Penyerapan stok lama',ra.Realisasi.sum(),f"{angka_id(ra.Realisasi.sum()/target*100,1)}% dari target" if target else 'Target belum tersedia'),('Nonpenyelenggara',r['Non area'].Jumlah.sum(),'Saldo akhir periode')]
+    html('<div class="statgrid">'+''.join(f'<div title="{rupiah(v)}" class="stat"><div class="lab">{l}</div><b>{singkat(v)}</b><small>{txt}</small></div>' for l,v,txt in kartu)+'</div>')
+    ops = {
+        "Ringkasan": ["Mutasi bulanan", "Dashboard", "Mingguan sumber", "Minimum"],
+        "Stok dan mutasi": [
+            "Mutasi site",
+            "Mutasi area",
+            "Kategori",
+            "Stok per lokasi",
+            "Inventory",
+            "Transaksi",
+        ],
+        "Umur": ["Umur", "Umur site", "Pengadaan", "Detail umur"],
+        "Penyerapan": ["Kinerja area", "Kinerja site", "Serap tahun"],
+        "Nonpenyelenggara": ["Non area", "Non site", "Non umur", "Non detail", "Rencana"],
+        "Pemeriksaan": ["Kontrol", "Selisih stok", "Kontrol umur", "Sumber"],
+        "Edit data": [], "Unduh": [],
+    }
+    nav=st.radio("Menu laporan",list(ops),horizontal=True,key="nav",label_visibility="collapsed")
+    if nav == "Edit data":
+        st.subheader("Koreksi data sumber")
         st.caption(
             "Template Input_ yang terisi menggantikan sheet asli untuk sumber yang sama. Unduh perubahan agar bisa dipakai lagi."
         )
@@ -807,70 +873,44 @@ def main():
             st.download_button(
                 "Unduh input " + key, ekspor({key: df}, True), f"Input_{key}.xlsx"
             )
-    if "hasil" not in ss:
-        print("BIMA 1.1 | Halaman awal siap",flush=True)
-        st.stop()
-    r = ss.hasil
-    if mode == "Simulasi":
-        st.warning("Simulasi dengan data fiktif. Gunakan tanggal 30 November 2026.")
-    if any(r["Kontrol"].Catatan.str.startswith("Sumber kosong")):
-        st.error(
-            "Sumber belum lengkap. Hasil sementara dapat mengandung nol atau klasifikasi default. Buka Pemeriksaan."
-        )
-    last = r["Mutasi bulanan"].iloc[-1]
-    if abs(last.Akhir - r["Inventory"].Nilai.sum()) > 1:
-        st.error(
-            "Saldo akhir mutasi dan MB5B berbeda. Periksa periode dan sumber saldo awal."
-        )
-    if cut.day != calendar.monthrange(cut.year, cut.month)[1]:
-        st.warning("Periode berjalan belum mencapai akhir bulan.")
-    for c, label, x in zip(
-        st.columns(4),
-        ["Saldo mutasi", "Umur >1 tahun", "Penyerapan lama", "Nonpenyelenggara"],
-        [
-            last.Akhir,
-            r["Umur"].query("Umur == '>1 tahun'").Jumlah.sum(),
-            r["Kinerja area"].Realisasi.sum(),
-            r["Non area"].Jumlah.sum(),
-        ],
-    ):
-        c.metric(label, singkat(x), help=rupiah(x))
-    st.caption(
-        "Indikator perusahaan di atas tidak berubah saat tabel difilter. Cek selisih sebelum menggunakan hasil."
-    )
-    ops = {
-        "Ringkasan": ["Mutasi bulanan", "Dashboard", "Mingguan sumber", "Minimum"],
-        "Stok dan mutasi": [
-            "Mutasi site",
-            "Mutasi area",
-            "Kategori",
-            "Stok per lokasi",
-            "Inventory",
-            "Transaksi",
-        ],
-        "Umur": ["Umur", "Umur site", "Pengadaan", "Detail umur"],
-        "Penyerapan": ["Kinerja area", "Kinerja site", "Serap tahun"],
-        "Nonpenyelenggara": ["Non area", "Non site", "Non umur", "Non detail", "Rencana"],
-        "Pemeriksaan": ["Kontrol", "Selisih stok", "Kontrol umur", "Sumber"],
-        "Unduh": [],
-    }
-    nav = st.radio("Laporan", list(ops), horizontal=True, label_visibility="collapsed")
-    if nav == "Ringkasan":
-        a, b = st.columns([3, 2])
-        with a:
-            st.markdown("**Saldo akhir per bulan · Rp**")
-            st.line_chart(r["Mutasi bulanan"].set_index("Bulan").Akhir, color="#07776C")
-        with b:
-            st.markdown("**Nilai menurut umur · Rp**")
-            st.bar_chart(
-                r["Umur"].set_index("Umur").Jumlah, color="#C68136", horizontal=True
-            )
-        z = r["Dashboard"].pivot_table(
-            index="Bulan", columns="Tahun", values="Nilai", aggfunc="sum"
-        )
-        z.columns = [str(int(c)) for c in z.columns]
-        st.markdown("**Perbandingan antarperiode · Rp**")
-        st.line_chart(z)
+        return
+    if nav=="Ringkasan":
+        import altair as alt
+        a,b=st.columns([1.35,1],gap="medium")
+        with a.container(border=True,key="panel_trend"): 
+            st.subheader("Pergerakan saldo")
+            mon=r['Mutasi bulanan'].copy()
+            skala,unit=(1e9,"miliar") if mon.Akhir.abs().max()>=1e9 else (1e6,"juta")
+            st.caption(f"Saldo akhir setiap bulan dalam {unit} rupiah")
+            mon['Bulan']=mon.Bulan.map(lambda n:BULAN[int(n)-1][:3])
+            mon['Saldo']=mon.Akhir/skala
+            mon['Nilai']=mon.Akhir.map(rupiah)
+            base=alt.Chart(mon).encode(x=alt.X("Bulan:N",sort=None,title=None,axis=alt.Axis(labelAngle=0,labelOverlap=True)),y=alt.Y("Saldo:Q",title=None,scale=alt.Scale(zero=False)),tooltip=['Bulan','Nilai'])
+            g=base.mark_line(strokeWidth=3,color="#087d75",point=alt.OverlayMarkDef(filled=True,size=58,color="#087d75")).properties(height=235).configure_axis(labelColor="#456078",gridColor="#e4edf2",domain=False,ticks=False,labelPadding=8)
+            st.altair_chart(g,width="stretch",theme=None)
+            st.caption(f"Masuk {singkat(last.Masuk)}   ·   Keluar {singkat(last.Keluar)}")
+        with b.container(border=True,key="panel_age"): 
+            st.subheader('Umur persediaan')
+            st.caption('Proporsi nilai stok per kelompok umur')
+            umur=r['Umur'].set_index('Umur')
+            labels=UMUR+(['Belum diketahui'] if 'Belum diketahui' in umur.index else [])
+            with st.container(gap=None):
+                for label,warna in zip(labels,['#147c75','#349997','#518bb7','#657596','#c27731','#a7b0b8']):
+                    val=umur.loc[label,'Jumlah'] if label in umur.index else 0
+                    bar(label,val,val/umur.Jumlah.sum() if umur.Jumlah.sum() else 0,warna)
+        with st.expander('Bandingkan saldo akhir antartahun'):
+            z=r['Dashboard'].pivot_table(index='Bulan',columns='Tahun',values='Nilai',aggfunc='sum')
+            if not z.empty:
+                z.columns=[str(int(c)) for c in z.columns]
+                st.line_chart(z)
+            else:st.caption('Riwayat belum tersedia.')
+    elif nav=='Penyerapan':
+        with st.container(border=True):
+            st.subheader('Pencapaian target per area')
+            for row in ra.itertuples():
+                if row.Target>0:bar(str(row.Area),row.Realisasi,row.Capaian,"#097e74" if row.Capaian>=1 else "#bd742b")
+                else:st.caption(f"{row.Area} · target belum tersedia")
+        st.caption("Realisasi kumulatif positif menunjukkan pengurangan stok lama. Kolom BulanIni mengikuti tanda Excel.")
     elif nav == "Nonpenyelenggara":
         st.download_button(
             "Unduh lembar rencana 30 hari",
@@ -879,10 +919,6 @@ def main():
         )
         st.info(
             "PembelianExcel mengikuti cakupan kolom pembelian laporan asal. Pembelian mencakup seluruh site. Nilai penyerapan negatif menunjukkan pengurangan stok. Edit jadwal melalui sumber Plan."
-        )
-    elif nav == "Penyerapan":
-        st.caption(
-            "BulanIni mengikuti tanda Excel. Realisasi kumulatif positif menunjukkan pengurangan stok lama. Capaian 1,00 berarti 100%."
         )
     elif nav == "Pemeriksaan":
         st.write(
@@ -896,13 +932,16 @@ def main():
             "Kontrol umur membandingkan seluruh lokasi dengan cakupan baris 5–66 pada susunan asli November."
         )
     if nav != "Unduh":
-        n = st.selectbox("Tabel", [k for k in ops[nav] if k in r])
+        st.subheader("Rincian laporan")
+        f1,f2=st.columns([1,2])
+        n=f1.selectbox("Tabel",[k for k in ops[nav] if k in r])
+        search=f2.text_input("Cari dalam tabel",placeholder="Kode material, site, PO, atau nama",key="cari_"+n)
         v = r[n]
         if "Area" in v:
             area = st.multiselect("Area", sorted(v.Area.dropna().unique()))
             if area:
                 v = v[v.Area.isin(area)]
-        search = st.text_input("Cari material, site, PO atau nama")
+
         if search:
             mask = None
             for c in v.select_dtypes(include=["object", "string"]):
@@ -912,6 +951,7 @@ def main():
                 mask = cond if mask is None else mask | cond
             if mask is not None:
                 v = v[mask]
+        st.caption(f"{angka_id(len(v),0)} baris  ·  Nilai dalam rupiah. Filter hanya berlaku pada tabel ini.")
         tampil(v)
         if len(v) and st.button("Siapkan CSV tabel terfilter"):
             csv = v.copy()
@@ -921,6 +961,7 @@ def main():
                 "Unduh CSV", csv.to_csv(index=False).encode("utf-8-sig"), n + ".csv"
             )
     else:
+        st.subheader("Unduh laporan Excel")
         pilihan = st.multiselect(
             "Isi laporan Excel",
             list(r),

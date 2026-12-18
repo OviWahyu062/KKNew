@@ -3,10 +3,7 @@ import calendar
 import datetime as dt
 import io
 
-import numpy as np
-import pandas as pd
 import streamlit as st
-from python_calamine import CalamineWorkbook
 
 # Pembaca Excel, pemetaan sumber dan ekspor
 TR = "Material Nama Unit Plant Site Gerak PO Dokumen Posting Qty Nilai Quantity Jenis"
@@ -73,10 +70,12 @@ S = {
 
 
 def kosong():
+    import pandas as pd
     return {k: pd.DataFrame(columns=v[3].split()) for k, v in S.items()}
 
 
 def pilih(k, raw):
+    import pandas as pd
     sheet, start, idx, cols = S[k]
     if k == "Lokasi":
         raw = raw.iloc[:65]
@@ -103,6 +102,8 @@ def pilih(k, raw):
 
 
 def baca(files, info=lambda x: None):
+    import pandas as pd
+    from python_calamine import CalamineWorkbook
     data = kosong()
     asal = {}
     pengganti = set()
@@ -118,7 +119,18 @@ def baca(files, info=lambda x: None):
                 sh = book.get_sheet_by_name(name)
                 if sh.height * sh.width > 45000000:
                     raise ValueError("Rentang terlalu besar di " + name)
-                raw = pd.DataFrame(sh.to_python(skip_empty_area=False))
+                if template and sh.start == (0, 0):
+                    from itertools import islice
+                    rows = iter(sh.iter_rows())
+                    chunks = []
+                    while batch := list(islice(rows, 8000)):
+                        chunks.append(pd.DataFrame(batch))
+                    if not chunks:
+                        continue
+                    raw = pd.concat(chunks, ignore_index=True)
+                    del chunks
+                else:
+                    raw = pd.DataFrame(sh.to_python(skip_empty_area=False))
                 if template:
                     raw.columns = raw.iloc[0]
                     x = raw.iloc[1:][cols.split()].copy()
@@ -151,6 +163,7 @@ def baca(files, info=lambda x: None):
 
 
 def ekspor(tabel, template=False):
+    import pandas as pd
     buf = io.BytesIO()
     with pd.ExcelWriter(
         buf,
@@ -203,6 +216,7 @@ MOV = {
 
 
 def angka(s):
+    import pandas as pd
     x = pd.to_numeric(s, errors="coerce")
     bad = x.isna() & s.notna() & s.ne("")
     if bad.any():
@@ -211,6 +225,7 @@ def angka(s):
 
 
 def tanggal(s):
+    import pandas as pd
     z = s.astype(str).str.strip()
     mask = z.str.fullmatch(r"\d{5}(\.0+)?")
     y = pd.to_datetime(z.mask(mask), format="mixed", dayfirst=False, errors="coerce")
@@ -231,6 +246,7 @@ def total(x, key, cols):
 
 
 def nilai(a, t):
+    import numpy as np
     return np.select(
         [t <= 0, a >= t, a >= 0.9 * t, a >= 0.8 * t, a >= 0.7 * t],
         [0, 100, 90, 80, 70],
@@ -243,6 +259,8 @@ def banding(x, y):
 
 
 def hitung(data, cut):
+    import numpy as np
+    import pandas as pd
     cut = pd.Timestamp(cut)
     yr, m = cut.year, cut.month
     D = {k: v.copy() for k, v in data.items()}
@@ -476,6 +494,8 @@ def hitung(data, cut):
 
 
 def lanjutan(D, out, t, s, yr, m, cat):
+    import numpy as np
+    import pandas as pd
     a = D["AwalSerap"]
     yy = A + ["Tahun"]
     old = total(s[s.Tahun.between(2019, yr - 1)], yy, ["Jumlah"])
@@ -628,6 +648,7 @@ def contoh():
 # Antarmuka Streamlit
 def main():
     st.set_page_config(page_title="Persediaan | BIMA", layout="wide")
+    print("BIMA 1.1 | Memulai antarmuka",flush=True)
     st.markdown(
         """<style>
     .block-container{max-width:1440px;padding-top:2.3rem}
@@ -638,6 +659,8 @@ def main():
     )
 
 
+    st.title("Monitoring persediaan")
+    st.caption("BIMA · Versi 1.1 · Halaman siap")
     def rupiah(x):
         return "Rp" + f"{x:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
@@ -697,22 +720,19 @@ def main():
             width="stretch",
             disabled=not files and mode != "Simulasi",
         )
-        st.download_button(
-            "Template input kosong",
-            ekspor(kosong(), True),
-            "Template_input.xlsx",
-            width="stretch",
-        )
-        st.download_button(
-            "Contoh pengisian",
-            ekspor(contoh(), True),
-            "Simulasi_November.xlsx",
-            width="stretch",
-        )
+        if st.checkbox("Tampilkan unduhan template"):
+            try:
+                @st.cache_data(show_spinner=False)
+                def template_statis():
+                    return ekspor(kosong(), True), ekspor(contoh(), True)
+                blank, demo = template_statis()
+                st.download_button("Template input kosong", blank, "Template_input.xlsx")
+                st.download_button("Contoh pengisian", demo, "Simulasi_November.xlsx")
+            except ImportError as exc:
+                st.error(f"Periksa requirements.txt. Modul {exc.name} belum tersedia.")
         st.caption(
             "Data kerja hanya disimpan selama sesi berjalan. Unduh hasil sebelum menutup aplikasi."
         )
-    st.title("Monitoring persediaan")
     st.caption("Posisi per " + cut.strftime("%d/%m/%Y") + "   •   Rupiah   •   M = miliar")
     if load:
         bersih()
@@ -741,10 +761,11 @@ def main():
             with c.container(border=True):
                 st.markdown("**" + title + "**")
                 st.write(body)
-        with st.expander("Peta sheet dan kolom template", expanded=True):
+        if st.checkbox("Tampilkan peta sheet dan kolom template"):
             for name, (sheet, _, _, cols) in S.items():
                 st.markdown(f"**Input_{name}** · {sheet}")
                 st.caption(cols)
+        print("BIMA 1.1 | Halaman awal siap",flush=True)
         st.stop()
     with st.expander("Data entry dan koreksi sumber", expanded="hasil" not in ss):
         st.caption(
@@ -769,6 +790,7 @@ def main():
             
 
                 try:
+                    import pandas as pd
                     new = dict(ss.data)
                     new[key] = pd.concat(
                         [df.iloc[:start], changes.fillna(""), df.iloc[start + 500 :]],
@@ -786,6 +808,7 @@ def main():
                 "Unduh input " + key, ekspor({key: df}, True), f"Input_{key}.xlsx"
             )
     if "hasil" not in ss:
+        print("BIMA 1.1 | Halaman awal siap",flush=True)
         st.stop()
     r = ss.hasil
     if mode == "Simulasi":

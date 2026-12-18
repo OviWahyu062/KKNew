@@ -1,0 +1,5 @@
+streamlit==1.68.0
+pandas==2.2.3
+numpy==2.3.5
+python-calamine==0.11.0
+xlsxwriter==3.3.5

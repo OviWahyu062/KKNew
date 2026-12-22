@@ -1,8 +1,8 @@
 """Monitoring Persediaan BIMA. Jalankan dengan streamlit run app.py pada Python 3.12."""
+
 import calendar
 import datetime as dt
 import io
-import re
 
 import streamlit as st
 
@@ -72,13 +72,14 @@ S = {
 
 def kosong():
     import pandas as pd
+
     return {k: pd.DataFrame(columns=v[3].split()) for k, v in S.items()}
 
 
 def pilih(k, raw):
     import pandas as pd
+
     sheet, start, idx, cols = S[k]
-    raw = raw.fillna("")
     if k == "Lokasi":
         raw = raw.iloc[:65]
     if k in ("AwalNon", "Cakupan"):
@@ -93,110 +94,127 @@ def pilih(k, raw):
     x.columns = cols.split()
     if k == "Cakupan":
         for c in x.columns[2:]:
-            x[c] = x[c].astype("string").fillna("").str.strip().ne("").astype(int)
+            x[c] = x[c].ne("").astype(int)
     if k == "AwalSerap":
         x = x[pd.to_numeric(x.Tahun, errors="coerce").notna()]
     if k == "Target":
         x = x[x.Area.astype(str).str.lower().str.startswith("area ")]
     if k == "Tren":
         x = x[(x.Gudang != "Total") & pd.to_numeric(x.Tahun, errors="coerce").notna()]
-    return x[x.iloc[:, 0].astype("string").fillna("").str.strip().ne("")].reset_index(drop=True)
+    return x[x.iloc[:, 0].ne("")].reset_index(drop=True)
 
 
 def baca(files, info=lambda x: None):
     import pandas as pd
-    try:
-        from python_calamine import CalamineWorkbook
-    except ModuleNotFoundError as exc:
-        if exc.name != "python_calamine":
-            raise
-        raise RuntimeError(
-            "Pembaca Excel belum terpasang di server (python-calamine). "
-            "Sertakan requirements.txt di folder app.py pada repository, "
-            "lalu tunggu pemasangan dependensi sebelum mengunggah kembali."
-        ) from exc
+    from python_calamine import CalamineWorkbook
+
     data = kosong()
     asal = {}
-    asal_template = {}
     pengganti = set()
     for file in files:
         file.seek(0)
         book = CalamineWorkbook.from_filelike(file)
-        try:
-            for name in book.sheet_names:
-                for k, (sheet, _, _, cols) in S.items():
-                    normalized_name = name.strip()
-                    template = re.fullmatch(
-                        r"input[\s_]+" + re.escape(k), normalized_name, flags=re.IGNORECASE
-                    ) is not None
-                    if not template and normalized_name != sheet:
+        for name in book.sheet_names:
+            for k, (sheet, _, _, cols) in S.items():
+                template = name == "Input_" + k
+                if not template and name != sheet:
+                    continue
+                info("Membaca " + name)
+                sh = book.get_sheet_by_name(name)
+                if sh.height * sh.width > 45000000:
+                    raise ValueError("Rentang terlalu besar di " + name)
+                if template and sh.start == (0, 0):
+                    from itertools import islice
+
+                    rows = iter(sh.iter_rows())
+                    chunks = []
+                    while batch := list(islice(rows, 8000)):
+                        chunks.append(pd.DataFrame(batch))
+                    if not chunks:
                         continue
-                    info("Membaca " + name)
-                    sh = book.get_sheet_by_name(name)
-                    if sh.height * sh.width > 45000000:
-                        raise ValueError("Rentang terlalu besar di " + name)
-                    if template and sh.start == (0, 0):
-                        from itertools import islice
-                        rows = iter(sh.iter_rows())
-                        chunks = []
-                        while batch := list(islice(rows, 8000)):
-                            chunks.append(pd.DataFrame(batch))
-                        if not chunks:
-                            continue
-                        raw = pd.concat(chunks, ignore_index=True)
-                        del chunks
+                    raw = pd.concat(chunks, ignore_index=True)
+                    del chunks
+                else:
+                    raw = pd.DataFrame(sh.to_python(skip_empty_area=False))
+                if template:
+                    raw.columns = raw.iloc[0]
+                    x = raw.iloc[1:][cols.split()].copy()
+                    x = x[x.iloc[:, 0] != ""]
+                else:
+                    x = pilih(k, raw)
+                if x.empty:
+                    continue
+                if k in asal:
+                    if template and not asal[k].startswith("Input_"):
+                        pengganti.add(k)
+                    elif not template and asal[k].startswith("Input_"):
+                        pengganti.add(k)
+                        continue
                     else:
-                        raw = pd.DataFrame(sh.to_python(skip_empty_area=False))
-                    if raw.empty:
-                        continue
-                    raw = raw.fillna("")
-                    if template:
-                        header = raw.iloc[0].astype(str).str.strip()
-                        duplicate = header[header.ne("") & header.duplicated()].unique()
-                        if len(duplicate):
-                            raise ValueError(
-                                f"{name}: nama kolom ganda: {', '.join(duplicate)}. "
-                                "Gunakan satu kolom untuk setiap nama."
-                            )
-                        missing = [c for c in cols.split() if c not in header.values]
-                        if missing:
-                            raise ValueError(
-                                f"{name}: kolom wajib belum tersedia: {', '.join(missing)}. "
-                                "Gunakan template input yang sesuai."
-                            )
-                        raw.columns = header
-                        x = raw.iloc[1:][cols.split()].copy()
-                        x = x[x.iloc[:, 0].astype("string").fillna("").str.strip().ne("")]
-                    else:
-                        x = pilih(k, raw)
-                    if x.empty:
-                        continue
-                    if k in asal:
-                        if template and not asal_template[k]:
-                            pengganti.add(k)
-                        elif not template and asal_template[k]:
-                            pengganti.add(k)
-                            continue
-                        else:
-                            raise ValueError(
-                                "Sumber ganda untuk " + k + ". Pilih satu versi."
-                            )
-                    data[k] = x.reset_index(drop=True)
-                    asal[k] = name
-                    asal_template[k] = template
-                    del raw, sh
-        finally:
-            book.close()
+                        raise ValueError(
+                            "Sumber ganda untuk " + k + ". Pilih satu versi."
+                        )
+                data[k] = x.reset_index(drop=True)
+                asal[k] = name
+                del raw, sh
+        book.close()
     if not asal:
         raise ValueError(
-            "Nama sheet tidak dikenali. Gunakan Input_MB5B / Input MB5B, "
-            "Input_MB51 / Input MB51, atau nama sheet workbook asli."
+            "Nama sheet tidak dikenali. Gunakan template atau workbook asli."
         )
     if pengganti:
         info("Template pengganti dipakai untuk " + ", ".join(sorted(pengganti)))
     return data
 
 
+def ekspor(tabel, template=False):
+    import pandas as pd
+
+    buf = io.BytesIO()
+    with pd.ExcelWriter(
+        buf,
+        engine="xlsxwriter",
+        engine_kwargs={
+            "options": {"strings_to_formulas": False, "strings_to_urls": False}
+        },
+    ) as w:
+        fmt = w.book.add_format(
+            {
+                "bold": True,
+                "bg_color": "#104D51",
+                "font_color": "white",
+                "valign": "vcenter",
+            }
+        )
+        for n, d in tabel.items():
+            name = ("Input_" if template else "") + n
+            d.to_excel(w, sheet_name=name, index=False, header=False, startrow=1)
+            ws = w.sheets[name]
+            ws.freeze_panes(1, 1)
+            ws.set_row(0, 25)
+            for j, c in enumerate(d):
+                ws.write(0, j, str(c), fmt)
+                ws.set_column(
+                    j,
+                    j,
+                    (
+                        32
+                        if c in ["Site", "Nama", "Catatan", "Gudang"]
+                        else max(17, len(str(c)) + 3)
+                    ),
+                )
+            if " × " in name and len(d):
+                money = w.book.add_format({"num_format": "#,##0.00"})
+                bold = w.book.add_format(
+                    {"bold": True, "bg_color": "#D8F2EF", "num_format": "#,##0.00"}
+                )
+                ws.set_column(0, 0, 34)
+                ws.set_column(1, len(d.columns) - 1, 24, money)
+                ws.set_row(len(d), 23, bold)
+                ws.autofilter(0, 0, len(d) - 1, len(d.columns) - 1)
+            elif len(d):
+                ws.autofilter(0, 0, len(d), len(d.columns) - 1)
+    return buf.getvalue()
 
 
 # Perhitungan persediaan dan pemeriksaan
@@ -213,27 +231,26 @@ MOV = {
 
 
 def angka(s):
-    import numpy as np
     import pandas as pd
-    missing = s.astype("string").fillna("").str.strip().eq("")
-    x = pd.to_numeric(s.mask(missing), errors="coerce")
-    finite = pd.Series(np.isfinite(x.to_numpy(dtype=float, na_value=np.nan)), index=s.index)
-    bad = ~missing & (x.isna() | ~finite)
+
+    x = pd.to_numeric(s, errors="coerce")
+    bad = x.isna() & s.notna() & s.ne("")
     if bad.any():
-        raise ValueError(f"Kolom {s.name} harus berisi angka berhingga, periksa {s[bad].iloc[0]}")
+        raise ValueError(f"Kolom {s.name} harus numerik, periksa {s[bad].iloc[0]}")
     return x.fillna(0).astype(float)
 
 
 def tanggal(s):
     import pandas as pd
-    z = s.astype("string").fillna("").str.strip()
-    mask = z.str.fullmatch(r"\d{5}(?:\.\d+)?")
-    indo = z.str.fullmatch(r"\d{1,2}[-/]\d{1,2}[-/]\d{4}(?:[ T].*)?")
-    y = pd.to_datetime(z.mask(mask | indo), format="mixed", dayfirst=False, errors="coerce")
+
+    z = s.astype(str).str.strip()
+    mask = z.str.fullmatch(r"\d{5}(\.0+)?")
+    y = pd.to_datetime(z.mask(mask), format="mixed", dayfirst=False, errors="coerce")
+    indo = z.str.fullmatch(r"\d{1,2}[-/]\d{1,2}[-/]\d{4}")
     y.loc[indo] = pd.to_datetime(
         z[indo], dayfirst=True, format="mixed", errors="coerce"
     )
-    y.loc[mask] = pd.to_datetime(z[mask].astype(float), unit="D", origin="1899-12-30", errors="coerce")
+    y.loc[mask] = pd.to_datetime(z[mask].astype(float), unit="D", origin="1899-12-30")
     return y.dt.normalize()
 
 
@@ -247,6 +264,7 @@ def total(x, key, cols):
 
 def nilai(a, t):
     import numpy as np
+
     return np.select(
         [t <= 0, a >= t, a >= 0.9 * t, a >= 0.8 * t, a >= 0.7 * t],
         [0, 100, 90, 80, 70],
@@ -258,36 +276,13 @@ def banding(x, y):
     return x.sub(y, fill_value=0)
 
 
-def validasi_master(x, key, cols, nama):
-    """Count conflicting keys; lookup keeps the original first-row source behavior."""
-    if x.empty:
-        return 0
-    counts = x.groupby(key, dropna=False)[cols].nunique(dropna=False)
-    conflict = counts.gt(1).any(axis=1)
-    return int(conflict.sum())
-
-
 def hitung(data, cut):
     import numpy as np
     import pandas as pd
+
     cut = pd.Timestamp(cut)
-    if pd.isna(cut):
-        raise ValueError("Tanggal posisi stok tidak valid.")
-    cut = cut.normalize()
     yr, m = cut.year, cut.month
-    D = kosong()
-    for k, x in data.items():
-        if k not in S:
-            raise ValueError(f"Sumber {k} tidak dikenali.")
-        if not isinstance(x, pd.DataFrame):
-            raise ValueError(f"Sumber {k} harus berupa tabel.")
-        if not x.columns.is_unique:
-            raise ValueError(f"Sumber {k} memiliki nama kolom ganda.")
-        expected = S[k][3].split()
-        missing = [c for c in expected if c not in x.columns]
-        if missing:
-            raise ValueError(f"Sumber {k}: kolom wajib belum tersedia: {', '.join(missing)}.")
-        D[k] = x[expected].copy()
+    D = {k: v.copy() for k, v in data.items()}
     out = {}
     cek = []
 
@@ -321,31 +316,6 @@ def hitung(data, cut):
                     .str.strip()
                     .str.replace(r"^([0-9]+)\.0$", r"\1", regex=True)
                 )
-        if k in ["MB5B", "MB51", "Riwayat"]:
-            x["Jenis"] = x.Jenis.str.upper()
-            invalid = ~x.Jenis.isin(["INV", "KON"])
-            if invalid.any():
-                raise ValueError(
-                    f"{k}: Jenis harus INV atau KON, periksa {x.loc[invalid, 'Jenis'].iloc[0]!r}."
-                )
-    for source, key, cols in [
-        ("Plant", ["Plant"], ["Site", "Gudang", "Area"]),
-        ("Material", ["Material"], ["Kategori", "Subkategori"]),
-        ("Lokasi", ["Plant"], ["Gudang", "Area"]),
-        ("ME5A", ["PO"], ["Vendor"]),
-    ]:
-        cat(
-            f"Master {source}: kunci dengan referensi berbeda; "
-            "menggunakan baris pertama sesuai urutan sumber",
-            validasi_master(D[source], key, cols, source),
-        )
-    # A blank transaction Site should use the known Plant master. Keep any
-    # nonblank source Site unchanged, including the historical naming policy.
-    for source in ["MB51", "Riwayat"]:
-        x = D[source]
-        x["Site"] = x.Site.where(
-            x.Site.ne(""), ambil(x, D["Plant"], "Plant", "Site").fillna("")
-        )
     for k in [
         "MB5B",
         "MB51",
@@ -380,8 +350,9 @@ def hitung(data, cut):
         for c in ["Kategori", "Subkategori"]:
             x[c] = ambil(x, D["Material"], "Material", c).fillna("")
         cat("Plant tanpa area " + ("MB5B" if x is inv else "MB51"), x.Area.eq("").sum())
-    nama = pd.concat([b[["Plant", "Site"]], pl[["Plant", "Site"]]])
-    nama = nama[nama.Site.ne("")].drop_duplicates("Plant")
+    nama = pd.concat([b[["Plant", "Site"]], pl[["Plant", "Site"]]]).drop_duplicates(
+        "Plant"
+    )
     inv["Site"] = ambil(inv, nama, "Plant", "Site").fillna("")
     inv["Harga"] = inv.Nilai.div(inv.Qty.replace(0, np.nan)).fillna(0)
     cat("Kunci harga ganda, memakai baris pertama", inv.duplicated(K).sum())
@@ -544,6 +515,7 @@ def hitung(data, cut):
 def lanjutan(D, out, t, s, yr, m, cat):
     import numpy as np
     import pandas as pd
+
     a = D["AwalSerap"]
     yy = A + ["Tahun"]
     old = total(s[s.Tahun.between(2019, yr - 1)], yy, ["Jumlah"])
@@ -693,1869 +665,1256 @@ def contoh():
     return d
 
 
-# Presentation, exports, and session helpers.
-import json
-import math
-import re
+# Antarmuka dan format angka
+import base64
 from html import escape
-from zoneinfo import ZoneInfo
-
-import altair as alt
-import numpy as np
-import pandas as pd
-
-APP_VERSION = "2.0.1"
-RUNTIME_REQUIREMENTS = (
-    "streamlit==1.52.2",
-    "pandas==2.2.3",
-    "numpy==2.3.5",
-    "altair==6.4.0",
-    "python-calamine==0.11.0",
-    "XlsxWriter==3.3.5",
-)
-
-
-def missing_excel_packages():
-    """Check the two Excel dependencies before rendering uploads or templates."""
-    from importlib.util import find_spec
-    return [
-        package for module, package in [
-            ("python_calamine", "python-calamine"),
-            ("xlsxwriter", "XlsxWriter"),
-        ] if find_spec(module) is None
-    ]
-
-
-def render_dependency_setup(missing):
-    st.title("Persiapan aplikasi")
-    st.error("Dependensi Excel belum terpasang di server: " + ", ".join(missing) + ".")
-    st.write(
-        "File Excel belum diperiksa. Lengkapi pemasangan aplikasi terlebih dahulu "
-        "agar pembacaan workbook dan pembuatan template dapat berjalan."
-    )
-    st.markdown(
-        "1. Letakkan **requirements.txt** dalam folder yang sama dengan **app.py** "
-        "pada repository yang terhubung ke Streamlit.\n"
-        "2. Simpan perubahan ke branch yang dipakai aplikasi dan tunggu proses pemasangan.\n"
-        "3. Jika aplikasi belum diperbarui, buka **Manage app → Reboot app**.\n"
-        "4. Setelah selesai, unggah kembali workbook."
-    )
-    contents = "# Python 3.12\n" + "\n".join(RUNTIME_REQUIREMENTS) + "\n"
-    st.download_button(
-        "Unduh requirements.txt", contents.encode("utf-8"), "requirements.txt",
-        mime="text/plain", key="dependency_requirements",
-    )
-    with st.expander("Isi dependensi yang perlu dipasang"):
-        st.code(contents, language="text")
 
 BULAN = "Januari Februari Maret April Mei Juni Juli Agustus September Oktober November Desember".split()
-RATIO_COLS = {"Perubahan", "Capaian", "Proporsi"}
-MONEY_COLS = {
-    "Nilai", "Harga", "HargaBeli", "HargaJual", "Saldo", "Awal", "Akhir",
-    "Masuk", "Keluar", "MB5B", "Selisih", "Jumlah", "BedaRp", "Target",
-    "Realisasi", "BulanIni", "Sebelumnya", "Pembelian", "Penjualan", "Retur",
-    "Transfer Stock", "Lainnya", "Penyerapan", "PenyerapanExcel",
-    "PembelianExcel", "Excel baris 72", "Terlewat",
-}
-SOURCE_LABELS = {
-    "MB5B": "Posisi stok / MB5B", "MB51": "Mutasi tahun berjalan / MB51",
-    "Material": "Master material", "Plant": "Master plant dan site",
-    "Awal": "Saldo awal tahun", "Riwayat": "Riwayat transaksi",
-    "Lokasi": "Pemetaan gudang", "Centra": "Tanggal peralihan CENTRA",
-    "ME5A": "Pemetaan PO dan vendor", "ZMM078": "Dasar pengadaan",
-    "AwalSerap": "Saldo awal penyerapan", "Target": "Target penyerapan",
-    "AwalNon": "Saldo nonpenyelenggara", "Cakupan": "Cakupan laporan asal",
-    "Plan": "Rencana penyerapan 30 hari", "Minimum": "Minimum stok",
-    "Tren": "Riwayat mingguan",
-}
-COLUMN_HELP = {
-    "Nilai": "Nilai dalam rupiah, tanpa pembulatan pada perhitungan.",
-    "Jumlah": "Pada tabel umur: sisa kuantitas × harga MB5B. Pada tabel kontrol: jumlah temuan.",
-    "Sisa": "Kuantitas tersisa berdasarkan perhitungan FIFO pada kode sumber.",
-    "BedaQty": "Sisa kuantitas hasil umur dikurangi kuantitas MB5B.",
-    "BedaRp": "Nilai hasil umur dikurangi nilai MB5B.",
-    "Selisih": "Perhatikan konteks tabel. Mutasi: saldo akhir dikurangi MB5B.",
-    "Perubahan": "Perubahan saldo akhir terhadap saldo awal bulan.",
-    "Capaian": "Realisasi dibagi target. Target nol ditampilkan kosong.",
-    "Proporsi": "Proporsi nilai pada seluruh tabel asal. Tidak dihitung ulang oleh filter tabel.",
-    "ITO": "Rasio penjualan terhadap rata-rata stok sesuai rumus sumber.",
-    "BulanIni": "Mengikuti tanda pada workbook asal; penurunan stok dapat bernilai negatif.",
-    "Penyerapan": "Mengikuti tanda pada workbook asal; negatif berarti pengurangan stok.",
-    "HargaJual": "Mengikuti konvensi tanda pada kode asal.",
-}
 
 
-def angka_id(value, n=2):
-    if pd.isna(value):
-        return "—"
-    return f"{float(value):,.{n}f}".translate(str.maketrans(",.", ".,"))
+def angka_id(v, n=2):
+    return f"{v:,.{n}f}".translate(str.maketrans(",.", ".,"))
 
 
-def rupiah(value):
-    return "Rp" + angka_id(value)
+def rupiah(v):
+    return "Rp" + angka_id(v)
 
 
-def singkat(value):
-    if pd.isna(value):
-        return "—"
-    unit, scale = next(
-        (u, s) for u, s in [("miliar", 1e9), ("juta", 1e6), ("ribu", 1e3), ("", 1)]
-        if abs(value) >= s or s == 1
+def singkat(v):
+    unit, skala = next(
+        (u, s)
+        for u, s in [("miliar", 1e9), ("juta", 1e6), ("ribu", 1e3), ("", 1)]
+        if abs(v) >= s or s == 1
     )
-    return ("Rp" + angka_id(value / scale, 2 if scale > 1 else 0) + " " + unit).strip()
+    return "Rp" + angka_id(v / skala, 2 if skala > 1 else 0) + " " + unit
 
 
-def periode(value):
-    return f"{value.day} {BULAN[value.month - 1]} {value.year}"
+def periode(d):
+    return f"{d.day} {BULAN[d.month - 1]} {d.year}"
 
 
-def _csv_literal(value):
-    if isinstance(value, str) and re.match(r"^[\s\x00-\x1f]*[=+\-@]", value):
-        return "'" + value
-    return value
-
-
-def safe_csv_bytes(frame):
-    """Keep numeric cells numeric and neutralize formulas in text cells/headers."""
-    export = frame.copy()
-    for col in export.select_dtypes(include=["object", "string", "category"]):
-        export[col] = export[col].astype(object).map(_csv_literal)
-    export.columns = [_csv_literal(str(col)) for col in export.columns]
-    return export.to_csv(index=False, date_format="%Y-%m-%d").encode("utf-8-sig")
-
-
-def ekspor(tabel, template=False):
-    """Export typed Excel cells with filter, frozen headers, and usable number formats."""
-    if not tabel:
-        raise ValueError("Pilih sedikitnya satu tabel untuk diekspor.")
-    from importlib.util import find_spec
-    if find_spec("xlsxwriter") is None:
-        raise RuntimeError(
-            "Pembuat Excel belum terpasang di server (XlsxWriter). "
-            "Lengkapi requirements.txt dan tunggu pemasangan dependensi."
-        )
-    buf = io.BytesIO()
-    with pd.ExcelWriter(
-        buf, engine="xlsxwriter",
-        datetime_format="dd/mm/yyyy", date_format="dd/mm/yyyy",
-        engine_kwargs={"options": {"strings_to_formulas": False, "strings_to_urls": False}},
-    ) as writer:
-        book = writer.book
-        header = book.add_format({
-            "bold": True, "bg_color": "#12334C", "font_color": "white",
-            "valign": "vcenter", "text_wrap": True, "bottom": 1,
-            "bottom_color": "#20B6A5",
-        })
-        numeric = book.add_format({"num_format": "#,##0.00;[Red](#,##0.00);–"})
-        percent = book.add_format({"num_format": "0.00%;[Red](0.00%);–"})
-        integer = book.add_format({"num_format": "0"})
-        used_names = set()
-        for original_name, frame in tabel.items():
-            if frame.columns.duplicated().any():
-                raise ValueError(f"Tabel {original_name} memiliki nama kolom ganda.")
-            if len(frame) > 1_048_575 or len(frame.columns) > 16_384:
-                raise ValueError(
-                    f"Tabel {original_name} melampaui batas Excel. Persempit filter atau unduh CSV."
-                )
-            prefix = "Input_" if template else ""
-            stem = re.sub(r"[\[\]:*?/\\]", "_", prefix + str(original_name)).strip("'") or "Data"
-            name = stem[:31]
-            suffix = 2
-            while name.casefold() in used_names:
-                ending = f"_{suffix}"
-                name = stem[:31 - len(ending)] + ending
-                suffix += 1
-            used_names.add(name.casefold())
-            frame.to_excel(writer, sheet_name=name, index=False, header=False, startrow=1)
-            ws = writer.sheets[name]
-            ws.hide_gridlines(2)
-            ws.freeze_panes(1, 1)
-            ws.set_row(0, 32)
-            ws.set_zoom(90)
-            for j, col in enumerate(frame.columns):
-                ws.write_string(0, j, str(col), header)
-                series = frame[col]
-                width = 30 if col in {"Nama", "Site", "Gudang", "Catatan", "Alasan"} else 20
-                width = min(42, max(width, len(str(col)) + 3))
-                fmt = None
-                if pd.api.types.is_numeric_dtype(series):
-                    fmt = percent if col in RATIO_COLS or col in frame.attrs.get("ratio_columns", []) else (
-                        integer if col in {"Tahun", "Bulan", "Minggu", "Hari", "Baris", "Skor"}
-                        else numeric
-                    )
-                ws.set_column(j, j, width, fmt)
-            if len(frame.columns):
-                ws.autofilter(0, 0, len(frame), len(frame.columns) - 1)
-            ws.set_tab_color("#0D9488")
-            ws.set_landscape()
-            ws.fit_to_pages(1, 0)
-            ws.repeat_rows(0)
-    return buf.getvalue()
-
-
-def render_table(frame, key=None, height=440, pinned=None):
-    """Formatting is display-only: sorting, filtering and exports retain native dtypes."""
-    cfg = {}
-    pins = set(pinned or [])
-    for col in frame.columns:
-        series = frame[col]
-        help_text = COLUMN_HELP.get(col)
-        if pd.api.types.is_datetime64_any_dtype(series):
-            cfg[col] = st.column_config.DatetimeColumn(
-                str(col), format="DD/MM/YYYY", help=help_text, pinned=col in pins,
-            )
-        elif pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
-            fmt = "percent" if col in RATIO_COLS or col in frame.attrs.get("ratio_columns", []) else (
-                "%d" if col in {"Tahun", "Bulan", "Minggu", "Hari", "Baris", "Skor"}
-                else "localized"
-            )
-            cfg[col] = st.column_config.NumberColumn(
-                str(col), format=fmt, help=help_text, pinned=col in pins,
-            )
-        else:
-            cfg[col] = st.column_config.Column(
-                str(col), help=help_text, pinned=col in pins,
-                width="large" if col in {"Catatan", "Alasan"} else None,
-            )
-    return st.dataframe(
-        frame, hide_index=True, width="stretch",
-        height=max(100, min(height, 40 + 35 * max(len(frame), 1))),
-        column_config=cfg, key=key,
-    )
+def html(x):
+    st.markdown(x, unsafe_allow_html=True)
 
 
 def gaya():
-    st.markdown("""
-    <style>
-    :root { --ink:#152f46; --muted:#5d7182; --accent:#087f75; --line:#e1e8ef; }
-    .stApp { background:#f5f7fb; color:var(--ink); }
-    [data-testid="stHeader"] { background:rgba(245,247,251,.94); }
-    .stMainBlockContainer { max-width:1510px; padding:2.25rem 2.65rem 3.5rem; }
-    [data-testid="stSidebar"] { background:#fff; border-right:1px solid var(--line); }
-    [data-testid="stSidebar"] > div:first-child { padding-top:1.35rem; }
-    .stApp h1,.stApp h2,.stApp h3 { color:#12334c; letter-spacing:-.035em; }
-    .stApp h1 { font-size:2.1rem; font-weight:750; padding-bottom:.45rem; }
-    .stApp h2 { font-size:1.5rem; }
-    .stApp h3 { font-size:1.12rem; letter-spacing:-.02em; }
-    [data-testid="stCaptionContainer"] p { color:#5d7182; }
-    [data-testid="stVerticalBlockBorderWrapper"] > div { border-radius:14px; }
-    [data-testid="stVerticalBlockBorderWrapper"] { background:transparent; }
-    [data-testid="stExpander"] details { background:#fff; border:1px solid var(--line); border-radius:12px; }
-    [data-testid="stFileUploaderDropzone"] { border:1.5px dashed #a3c9c9; background:#f7fbfa; border-radius:12px; }
-    [data-testid="stMetric"] { background:white; border:1px solid var(--line); border-radius:14px; padding:17px 18px; }
-    [data-testid="stMetricValue"] { font-size:1.7rem; letter-spacing:-.04em; }
-    .stApp button { border-radius:9px; }
-    .stApp button[kind="primary"] { background:#087f75; border-color:#087f75; }
-    .stApp button[kind="primary"]:hover { background:#06675f; border-color:#06675f; }
-    [data-testid="stDataFrame"] { border-radius:10px; overflow:hidden; }
-    .brand { display:flex; gap:11px; align-items:center; padding:0 0 15px; }
-    .brand-icon { display:flex; width:40px; height:42px; align-items:center; justify-content:center; background:#087f75; color:white; border-radius:11px; font-size:23px; font-weight:800; }
-    .brand-title { font-size:23px; font-weight:850; letter-spacing:.07em; color:#12334c; line-height:1.15; }
-    .brand-sub { font-size:11px; color:#728394; letter-spacing:.08em; text-transform:uppercase; margin-top:4px; }
-    .side-section { font-size:10px; font-weight:750; color:#7890a2; letter-spacing:.13em; margin:20px 0 6px; }
-    .st-key-app_nav [role="radiogroup"] { gap:5px; }
-    .st-key-app_nav label[data-baseweb="radio"] { padding:10px 12px; margin:0; border-radius:9px; width:100%; }
-    .st-key-app_nav label[data-baseweb="radio"]:has(input:checked) { background:#e8f5f2; }
-    .st-key-app_nav label[data-baseweb="radio"]:has(input:checked) p { color:#076a60; font-weight:700; }
-    .st-key-app_nav label[data-baseweb="radio"]:hover { background:#f1f6f8; }
-    .crumb { color:#6f8496; font-size:11px; font-weight:700; letter-spacing:.12em; margin:7px 0 19px; }
-    .hero { background:linear-gradient(120deg,#112d45,#164a57); border-radius:20px; padding:36px 40px; margin:4px 0 25px; color:white; position:relative; overflow:hidden; }
-    .hero:after { content:""; position:absolute; width:220px; height:220px; border:45px solid rgba(105,221,196,.09); border-radius:50%; right:-25px; top:-50px; }
-    .eyebrow { color:#86e3cb; font-size:11px; letter-spacing:.15em; font-weight:700; }
-    .hero-title { font-size:clamp(27px,3vw,39px); font-weight:750; line-height:1.15; letter-spacing:-.04em; margin:10px 0 13px; max-width:690px; position:relative; z-index:1; }
-    .hero-description { color:#d6e8ed; max-width:620px; font-size:15px; line-height:1.7; position:relative; z-index:1; }
-    .hero-tags { display:flex; flex-wrap:wrap; gap:9px; margin-top:22px; position:relative; z-index:1; }
-    .hero-tags span { border:1px solid #527e87; border-radius:6px; padding:4px 9px; font-size:11px; color:#e2f2f2; }
-    .status-chip { display:inline-block; padding:5px 9px; border-radius:6px; background:#edf8f4; color:#0c7767; font-size:11px; font-weight:700; margin-bottom:4px; }
-    .status-chip.demo { background:#fff5e1; color:#9a6517; }
-    .kpi-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:19px 0 25px; }
-    .kpi { background:white; border:1px solid var(--line); border-radius:14px; padding:19px 20px; border-top:3px solid #dce8ee; }
-    .kpi:first-child { background:#143b50; border-color:#143b50; color:white; border-top-color:#42c6ad; }
-    .kpi-label { font-size:12px; color:#637a8b; font-weight:650; }
-    .kpi-value { font-size:clamp(20px,1.8vw,30px); font-weight:780; letter-spacing:-.045em; margin:10px 0 8px; white-space:nowrap; }
-    .kpi-note { font-size:11px; line-height:1.55; color:#637a8b; }
-    .kpi:first-child .kpi-label,.kpi:first-child .kpi-note { color:#c6e3e8; }
-    .footnote { border-top:1px solid var(--line); padding-top:12px; margin-top:20px; color:#8293a1; font-size:11px; }
-    .instruction { display:flex; align-items:flex-start; gap:12px; margin:15px 0; }
-    .stepno { flex:0 0 26px; height:26px; display:flex; align-items:center; justify-content:center; border-radius:8px; color:#0b756d; background:#e8f5f2; font-size:12px; font-weight:750; }
-    .instruction b { display:block; font-size:13px; color:#23475d; }
-    .instruction p { font-size:12px; color:#6c8091; margin:4px 0; }
-    @media (max-width:1100px) { .kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));} .stMainBlockContainer{padding:2rem 1.5rem 3rem;} }
-    @media (max-width:650px) { .stMainBlockContainer{padding:1.3rem .9rem 2rem;} .hero{padding:25px;} .hero:after{display:none;} .kpi-grid{gap:9px;} .kpi{padding:14px;} .kpi-value{font-size:20px;white-space:normal;} .stApp h1{font-size:1.7rem;} }
-    </style>
-    """, unsafe_allow_html=True)
+    html("""<style>
+    .stApp{background:#f4f7fa;color:#152f46}
+    [data-testid=stHeader]{background:#f4f7faf0}
+    .stMainBlockContainer{max-width:1320px;padding:3.9rem 3.8vw 4rem}
+    .stApp h1,.stApp h2,.stApp h3{color:#112f46;letter-spacing:-.03em}
+    .stApp h3{font-size:1.25rem;padding:0 0 .25rem}
+    .stApp p,.stApp label{line-height:1.5}
+    [data-testid=stCaptionContainer] p{color:#52687b;font-size:.9rem}
+    [data-testid=stVerticalBlockBorderWrapper], [data-testid=stExpander] details{background:white;border:1px solid #dce5ed;border-radius:16px}
+    [data-testid=stVerticalBlockBorderWrapper]{padding:1.35rem}
+    [data-testid=stExpander] summary{padding:.8rem 1rem}
+    [data-testid=stFileUploaderDropzone]{border:1.5px dashed #86bcb9;background:#f4fbfa;border-radius:12px;padding:1.25rem}
+    .stApp button[kind=primary]{background:#086c66;border-color:#086c66;color:white;min-height:2.9rem}
+    .stApp button[kind=primary]:hover{background:#04534e}
+    .stApp button[kind=secondary],.stApp button[kind=secondaryFormSubmit]{background:white;color:#143550;border-color:#ccdae3}
+    .stApp button{border-radius:9px;font-weight:600}
+    .stApp [data-baseweb=select]>div,.stApp [data-baseweb=input]{background:#f4f7fa;border-color:#d8e3ea;color:#152f46}
+    .mast{display:flex;align-items:center;gap:12px;margin:0 0 5px;color:#12364d}
+    .mast strong{font-size:23px;font-weight:900;letter-spacing:.04em}
+    .mast span{font-size:14px;border-left:1px solid #bccbd4;padding-left:14px;color:#52687b}
+    .mast small{margin-left:auto;font-weight:650;color:#126861;font-size:13px}
+    .hero{display:flex;align-items:center;justify-content:space-between;position:relative;overflow:hidden;background:radial-gradient(ellipse at 96% 65%,#125569,transparent 55%),linear-gradient(115deg,#0d253f,#103950);border-radius:18px;padding:32px 40px;color:white;min-height:180px}
+    .hero .eyebrow{color:#79e0c9;letter-spacing:.13em;font-weight:700;font-size:12px}
+    .hero .judul{font-size:clamp(27px,3vw,40px);font-weight:730;letter-spacing:-.038em;line-height:1.2;margin:8px 0}
+    .hero .teks{color:#d5e6f0;line-height:1.5;font-size:16px;max-width:580px}
+    .hero img{width:30%;max-width:305px;height:172px;object-fit:contain;margin:-25px 0}
+    .statgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+    .stat{background:white;border-radius:14px;padding:18px 20px;border:1px solid #dce5ed;min-width:0}
+    .stat b{display:block;font-size:clamp(19px,1.85vw,27px);letter-spacing:-.04em;line-height:1.2;margin:10px 0 6px}
+    .stat small,.hbar small{font-size:13px;color:#52687b}
+    .stat .lab{font-size:14px;font-weight:600;color:#39566a}
+    .stat:first-child{background:#113550;color:#fff;border-color:#113550}
+    .stat:first-child .lab,.stat:first-child small{color:#c1e7ea}
+    .hbar{padding-bottom:17px}.hbar .row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:14px}
+    .hbar .track{margin:6px 0 0;height:8px;border-radius:4px;background:#eaf0f5;overflow:hidden}
+    .st-key-nav [role=radiogroup]{display:flex;flex-wrap:wrap;gap:4px;padding:5px;background:#e2ebf1;border-radius:12px}
+    .st-key-nav [role=radiogroup] label{margin:0;justify-content:center;padding:7px 11px;border-radius:8px;flex-grow:1}
+    .st-key-nav [role=radiogroup] label>div:first-child:not(:has(p)){position:absolute;opacity:0}
+    .st-key-nav [role=radiogroup] label p{font-size:14px;font-weight:600;color:#38536a}
+    .st-key-nav [role=radiogroup] label:has(input:checked){background:#fff;box-shadow:0 1px 4px #1831481a}
+    .st-key-nav [role=radiogroup] label:has(input:checked) p{color:#046a62}
+    .st-key-nav [role=radiogroup] label:focus-within{outline:2px solid #188778}
+    @media(max-width:930px){.statgrid{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:680px){.hero img,.mast span{display:none}.hero{padding:22px;min-height:0}.hero .teks{font-size:14px}.statgrid{gap:8px}.stat{padding:13px 10px}.stat b{font-size:17px}.stat .lab,.stat small{font-size:12px}.stMainBlockContainer{padding:3.8rem 14px 3rem}.st-key-nav [role=radiogroup] label{padding:6px}.st-key-nav [role=radiogroup] label p{font-size:13px}[data-testid=stVerticalBlockBorderWrapper]{padding:1rem}}
+    @media(prefers-color-scheme:dark){.stApp{color-scheme:light}.stApp label p,.stApp [data-testid=stMarkdownContainer]>p,.stApp [data-baseweb] input,.stApp [data-baseweb=select] span{color:#16334a}.stApp button[kind=primary] p{color:white}}
+    
+    .hero,.statgrid{margin-bottom:18px}
+    [class*="st-key-panel_"]{background:#fff!important;border-radius:16px!important;padding:1.3rem!important;border:1px solid #dae5ed!important}
+    .st-key-nav [role=radiogroup] label>div:not(:has(p)){display:none!important}
+    .st-key-nav [role=radiogroup]{width:100%;margin-bottom:6px}
+    .st-key-nav [role=radiogroup] label>div:has(p){margin:0!important;padding:0!important}
+    .st-key-nav label[data-baseweb=radio]>div:first-child{width:0!important;height:0!important;overflow:hidden!important;margin:0!important}
+    .st-key-nav [role=radiogroup] label:hover{background:#f0f6f9}
+    .st-key-panel_demo hr{margin:0.6rem 0}
+    [data-testid=stCaptionContainer] p{color:#4f6476!important}
+    @media(min-width:950px){.st-key-panel_age,.st-key-panel_trend{min-height:385px}.st-key-panel_demo,.st-key-panel_inputs{min-height:370px}}
+    @media(max-width:680px){[class*="st-key-panel_"]{padding:1rem!important}.hero,.statgrid{margin-bottom:12px}}
+    </style>""")
 
 
-def kpi_cards(items):
-    cards = []
-    for label, value, note in items:
-        cards.append(
-            '<div class="kpi" title="' + escape(rupiah(value), quote=True) + '">'
-            '<div class="kpi-label">' + escape(label) + '</div>'
-            '<div class="kpi-value">' + escape(singkat(value)) + '</div>'
-            '<div class="kpi-note">' + escape(note) + '</div></div>'
+def seni():
+    # Isometrik rak persediaan
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 185">
+    <defs><pattern id="grid" width="60" height="30" patternUnits="userSpaceOnUse"><path d="M0 0L60 30M0 30L60 0" stroke="#92e6e1" stroke-opacity=".19" /></pattern></defs>
+    <rect width="320" height="185" fill="url(#grid)"/>
+    <path d="M48 117l110-54 110 54v8l-110 55-110-55Z" fill="#0b273e" stroke="#7fcfc7"/>
+    <path d="M48 117l110-54 110 54-110 55Z" fill="#246579" stroke="#7fcfc7"/>"""
+    for x, y, c in [
+        (158, 33, 0),
+        (109, 57, 0),
+        (207, 57, 1),
+        (158, 81, 0),
+        (158, 0, 1),
+        (109, 24, 0),
+    ]:
+        top, left, right = (
+            ("#ffd597", "#efa450", "#c7762e")
+            if c
+            else ("#9cf4df", "#46bcb0", "#218880")
         )
-    st.markdown('<div class="kpi-grid">' + "".join(cards) + "</div>", unsafe_allow_html=True)
+        svg += f'<g transform="translate({x},{y + 13})"><path fill="{top}" d="M0 0l45 22-45 22-45-22Z"/><path fill="{left}" d="M-45 22L0 44v31l-45-22Z"/><path fill="{right}" d="M45 22L0 44v31l45-22Z"/><path fill="#fff" opacity=".58" d="M-26 13l45 22v10l9-5V30L-17 8Z"/><path stroke="#fff" stroke-width="3" d="M-37 45l14 7"/></g>'
+    return base64.b64encode((svg + "</svg>").encode()).decode()
 
 
-def scoped(frame, areas=None, sites=None):
-    mask = pd.Series(True, index=frame.index)
-    if areas and "Area" in frame:
-        mask &= frame.Area.isin(areas)
-    if sites and "Site" in frame:
-        mask &= frame.Site.isin(sites)
-    return frame.loc[mask].copy()
-
-
-def scope_monthly(results, cut, areas=None, sites=None):
-    transactions = scoped(results["Transaksi"], areas, sites)
-    balances = scoped(results["Mutasi site"], areas, sites)
-    month = (
-        transactions.groupby("Bulan")[["Masuk", "Keluar"]].sum()
-        .reindex(range(1, cut.month + 1), fill_value=0)
+def bar(label, v, p, color):
+    html(
+        f'<div class="hbar"><div class="row"><span>{escape(label)}</span><b>{singkat(v)} &nbsp;<small>{angka_id(p * 100, 1)}%</small></b></div><div class="track"><div style="height:100%;background:{color};width:{max(0, min(p * 100, 100))}%"></div></div></div>'
     )
-    month["Akhir"] = balances.Saldo.sum() + (month.Masuk - month.Keluar).cumsum()
-    month["Awal"] = month.Akhir - month.Masuk + month.Keluar
-    return month.reset_index()
 
 
-def _reset_view_keys():
-    for key in list(st.session_state):
-        if str(key).startswith(("ex_", "dash_", "edit_", "export_", "replace_")):
-            del st.session_state[key]
+def vis_style():
+    html("""<style>
+    .bwrap{overflow:auto;border:1px solid #d4e1e9;border-radius:13px;background:white;max-height:525px}
+    .bwrap table.bima{border-collapse:separate!important;border-spacing:0;width:100%;margin:0;font-size:14px;line-height:1.45;color:#193951;font-variant-numeric:tabular-nums}
+    .bwrap table.bima :is(td,th){padding:12px 15px;white-space:nowrap;border:0;border-bottom:1px solid #e5edf2;text-align:left;vertical-align:middle}
+    .bwrap table.bima th{background:#16384f;color:white;font-size:13px;font-weight:600;position:sticky;top:0;z-index:3}
+    .bwrap table.bima td{background:white}
+    .bwrap table.bima tr:nth-child(even) td{background:#f5f9fb}
+    .bwrap table.bima tr:hover td{background:#e5f5f3}
+    .bwrap table.bima .num{text-align:right}
+    .bwrap table.bima td:first-child{position:sticky;left:0;z-index:1;font-weight:600;box-shadow:1px 0 #e4ebef;max-width:230px;white-space:normal;overflow-wrap:anywhere;min-width:92px}
+    .bwrap table.bima th:first-child{left:0;z-index:4}
+    .bwrap table.bima td.mainval{font-weight:680;color:#095d61}
+    .bwrap table.bima .txt{white-space:normal;min-width:180px;max-width:340px;overflow-wrap:anywhere}
+    .tagx{display:inline-block;border-radius:7px;padding:3px 8px;background:#e0f5ee;color:#075949;font-weight:650;font-size:13px;white-space:nowrap}
+    .tagx.warn{background:#ffecd7;color:#924307}.tagx.neutral{background:#e4edf7;color:#234f80}
+    .bline{height:4px;background:#dce7eb;border-radius:4px;overflow:hidden;margin-top:4px;min-width:78px}
+    .bline i{height:100%;display:block;background:#15968c;border-radius:4px}
+    .ins{border-left:4px solid #138578;background:#e1f3f0;color:#104e4e;padding:13px 17px;border-radius:0 10px 10px 0;font-size:15px;line-height:1.55;margin-bottom:6px}
+    .ins.warn{border-color:#c67a2e;background:#fff1e1;color:#7f4311}
+    .rank{display:flex;align-items:center;gap:12px;font-size:14px;line-height:1.35;color:#16384f;margin:0 0 14px}
+    .rank .rankno{font-size:12px;color:#4f6982;letter-spacing:.04em;font-weight:600}
+    .rank .name{flex:1;min-width:0;overflow-wrap:anywhere}
+    .rank strong{font-size:14px;white-space:nowrap;text-align:right}
+    .rank .bline{height:7px;margin-top:7px}
+    .rank small{display:block;color:#587184;font-size:12px;font-weight:500}
+    .st-key-nav [role=radiogroup] label{padding:6px 10px}
+    .bwrap table.bima tbody tr:last-child td{border-bottom:none}
+    .keyrow{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 9px;font-size:13px;color:#36556a}
+    .keyrow b{display:inline-block;height:10px;width:10px;border-radius:3px;margin-right:6px}
+    .cellscale{display:flex;gap:5px;margin-top:6px}
+    .cellscale span{flex:1;border-radius:5px;padding:10px 2px;text-align:center;min-width:55px}
+    @media(max-width:650px){.bwrap table.bima :is(td,th){padding:9px 10px;font-size:13px}.bwrap table.bima td:first-child{max-width:125px}.rank strong,.rank{font-size:13px}.bwrap table.bima td.txt:first-child{min-width:100px}}
+    </style>""")
 
 
-def commit_dataset(data, result, cut, simulation, filenames, action="Muat data"):
-    ss = st.session_state
-    ss.update(
-        data=data, hasil=result, cut=cut, sim=simulation, filenames=filenames,
-        revision=ss.get("revision", 0) + 1, pending_nav="Ringkasan",
-        reset_views_pending=True,
-        loaded_at=dt.datetime.now(ZoneInfo("Asia/Jakarta")).strftime("%d/%m/%Y %H:%M"),
-        audit=[{"Waktu": dt.datetime.now(ZoneInfo("Asia/Jakarta")).isoformat(timespec="seconds"),
-                "Tindakan": action, "Sumber": ", ".join(filenames),
-                "Baris": sum(len(frame) for frame in data.values())}],
-        flash="Data berhasil diproses. Anda dapat mengatur tampilan di Jelajah Data.",
-    )
-    ss.pop("undo", None)
+def insight(x, warn=False):
+    html('<div class="ins ' + ("warn" if warn else "") + '">' + escape(x) + "</div>")
 
 
-def process_upload(files, cut, simulation=False):
-    with st.status("Menyiapkan laporan", expanded=True) as status:
-        if simulation:
-            cut = dt.date(2026, 11, 30)
-            data = contoh_lengkap()
-            filenames = ["Demo fiktif · November 2026"]
-            st.write("Membuka contoh 4 area untuk mencoba filter dan pivot.")
-        else:
-            data = baca(files, st.write)
-            filenames = [getattr(file, "name", "Workbook Excel") for file in files]
-        status.update(label="Menghitung stok, umur, dan penyerapan")
-        result = hitung(data, cut)
-        commit_dataset(data, result, cut, simulation, filenames)
-        status.update(label="Laporan siap", state="complete", expanded=False)
-    st.rerun()
+def badge(x, cls=""):
+    return f'<span class="tagx {cls}">{escape(str(x))}</span>'
 
 
-def go_explorer():
-    st.session_state["app_nav"] = "Jelajah Data"
+def rule(v, col):
+    return f'<div class="bline"><i style="width:{min(100, max(0, float(v))):.2f}%;background:{col}"></i></div>'
 
 
-@st.cache_data(show_spinner=False)
-def template_bytes(kind):
-    return ekspor(kosong() if kind == "empty" else contoh_lengkap(), template=True)
+def head(c):
+    return {
+        "BulanIni": "Mutasi bulan ini",
+        "Sebelumnya": "Mutasi sebelumnya",
+        "Saldo": "Saldo awal",
+        "Jumlah": "Jumlah",
+        "MB5B": "Stok MB5B",
+        "Awal": "Saldo awal",
+        "Akhir": "Saldo akhir",
+        "PembelianExcel": "Pembelian Excel",
+        "PenyerapanExcel": "Penyerapan Excel",
+        "BedaRp": "Selisih Rp",
+        "BedaQty": "Selisih volume",
+        "SetelahPlan": "Sisa setelah rencana",
+        "Qty": "Kuantitas",
+        "Harga": "Harga satuan",
+        "Nilai": "Nilai",
+        "Beli": "Tanggal beli",
+        "Hari": "Umur (hari)",
+        "TotalKeluar": "Total keluar",
+        "ITO": "Perputaran stok",
+        "QtyJual": "Volume keluar",
+        "QtyBeli": "Volume masuk",
+        "HargaJual": "Harga jual",
+        "HargaBeli": "Harga beli",
+    }.get(c, c)
 
 
-# Data fiktif untuk demonstrasi antarmuka; tidak mewakili data PT BIMA.
-def contoh_lengkap():
-    """Buat simulasi 30 November 2026, empat area dan delapan site fiktif.
+def tampil(d, n, scale=1):
+    import pandas as pd
 
-    Menggunakan kontrak input ``kosong()`` / ``S`` yang sama dengan workbook.
-    Ada 384 transaksi unik: 24 saldo awal dan 360 mutasi tahun berjalan.
-    Riwayat sengaja mencakup salinan mutasi MB51, seperti sumber operasional.
-    Harga tetap per material; seluruh saldo, FIFO, dan nilai umur direkonsiliasi.
-    """
-    d = kosong()
-    rows = {key: [] for key in d}
-
-    def add(key, *values):
-        columns = list(d[key].columns)
-        if len(values) > len(columns):
-            raise ValueError("Kolom simulasi berlebih untuk " + key)
-        rows[key].append(list(values) + [""] * (len(columns) - len(values)))
-
-    materials = [
-        ("DEMO-M001", "Filter Oli Demo", "Mekanik", "Filter", 450_000, "INV"),
-        ("DEMO-M002", "Relay Kontrol Demo", "Elektrik", "Relay", 1_250_000, "INV"),
-        ("DEMO-M003", "Selang Hidraulik Demo", "Hidraulik", "Selang", 2_400_000, "KON"),
-    ]
-    for material, _, category, subcategory, _, _ in materials:
-        add("Material", material, category, subcategory)
-
-    area_targets = {"Area " + str(i): [0.0] * 12 for i in range(1, 5)}
-    for site_index in range(8):
-        site_no = site_index + 1
-        area_index = site_index // 2
-        area = "Area " + str(area_index + 1)
-        site = f"Site Contoh {site_no:02d}"
-        plant = f"DEMO-P{site_no:02d}"
-        warehouse = f"Gudang Demo {site_no:02d}"
-        add("Plant", plant, site, warehouse, area)
-        add("Lokasi", plant, warehouse, area)
-
-        opening = 0
-        opening_non = 0
-        monthly_consumption = 0
-        balance_changes = [0] * 12
-        non_changes = [0] * 12
-
-        for material_index, material_info in enumerate(materials):
-            material, name, _, _, price, kind = material_info
-            initial_qty = 45 + 3 * site_index + 5 * material_index
-            monthly_out = 1 + (site_index + material_index) % 3
-            non_provider = material_index != 1
-            opening += initial_qty * price
-            opening_non += initial_qty * price if non_provider else 0
-            monthly_consumption += monthly_out * price
-            remaining_qty = initial_qty
-
-            def transaction(month, quantity, movement, opening_row=False):
-                po = (
-                    f"DEMO-PO-{site_no:02d}-{material_index + 1}-{month:02d}"
-                    if quantity > 0 else ""
-                )
-                document = (
-                    f"DEMO-DOC-{site_no:02d}-{material_index + 1}-"
-                    f"{'AWAL' if opening_row else str(month).zfill(2)}-{movement}"
-                )
-                posting = "2025-05-12" if opening_row else f"2026-{month:02d}-{'12' if quantity > 0 else '22'}"
-                values = [
-                    material, name, "PC", plant, site, movement, po, document,
-                    posting, quantity, quantity * price, quantity, kind,
-                ]
-                add("Riwayat", *values)
-                if not opening_row:
-                    add("MB51", *values)
-                if po:
-                    # Sesuai aturan mesin: vendor terisi = nonpenyelenggara.
-                    vendor = f"Vendor Demo {site_no:02d}" if non_provider else ""
-                    add("ME5A", po, vendor)
-                    add("ZMM078", po, material, plant,
-                        "WORK ORDER" if non_provider else "NOTA DINAS")
-
-            transaction(0, initial_qty, "101", opening_row=True)
-            for month in range(1, 12):
-                if month in (2, 5, 8, 11):
-                    bought_qty = 7 + site_index + material_index * 2 + month // 3
-                    transaction(month, bought_qty, "101")
-                    remaining_qty += bought_qty
-                    balance_changes[month - 1] += bought_qty * price
-                    if non_provider:
-                        non_changes[month - 1] += bought_qty * price
-                transaction(month, -monthly_out, "201")
-                remaining_qty -= monthly_out
-                balance_changes[month - 1] -= monthly_out * price
-                if non_provider:
-                    non_changes[month - 1] -= monthly_out * price
-
-            add("MB5B", material, name, "PC", plant,
-                remaining_qty, remaining_qty * price, kind)
-            if non_provider:
-                plan = [0] * 30
-                plan[4], plan[11], plan[18], plan[25] = 1, 1, 1, 1
-                add("Plan", site, material, *plan,
-                    "Simulasi pemakaian bertahap stok lama")
-
-        add("Awal", site, opening)
-        add("AwalSerap", 2025, area, site, opening,
-            *([-monthly_consumption] * 11 + [0]))
-        target_factor = (0.9, 1.1, 1.25, 0.8)[area_index]
-        targets = [round(monthly_consumption * target_factor * month)
-                   for month in range(1, 13)]
-        add("Target", area, site, *targets)
-        area_targets[area] = [a + b for a, b in zip(area_targets[area], targets)]
-
-        balances = [opening]
-        non_balances = [opening_non]
-        for month in range(11):
-            balances.append(balances[-1] + balance_changes[month])
-            non_balances.append(non_balances[-1] + non_changes[month])
-        add("AwalNon", area, site, *non_balances)
-        add("Cakupan", area, site, *([1] * 11))
-        add("Minimum", site, *([round(opening * 0.25)] * 9))
-
-        # W4, W8, ... menyimpan posisi akhir bulan untuk grafik histori.
-        prior_weeks = [opening if week >= 20 else 0 for week in range(1, 49)]
-        add("Tren", warehouse, 2025, *prior_weeks)
-        current_weeks = []
-        for week in range(1, 49):
-            month = (week - 1) // 4 + 1
-            start_value = balances[min(month - 1, 11)]
-            end_value = balances[min(month, 11)]
-            fraction = ((week - 1) % 4 + 1) / 4
-            current_weeks.append(round(start_value + (end_value - start_value) * fraction))
-        add("Tren", warehouse, 2026, *current_weeks)
-
-    for area, targets in area_targets.items():
-        add("Target", area, "", *targets)
-    for key, values in rows.items():
-        d[key] = pd.DataFrame(values, columns=d[key].columns)
-    return d
-
-
-# Jelajah Data: filter, pivot, grafik, dan tampilan tersimpan.
-EX_GROUPS = {
-    "Stok & mutasi": ["Inventory", "Transaksi", "Mutasi site", "Mutasi area", "Mutasi bulanan", "Stok per lokasi", "Kategori"],
-    "Umur persediaan": ["Detail umur", "Umur", "Umur site", "Pengadaan"],
-    "Penyerapan": ["Kinerja area", "Kinerja site", "Serap tahun"],
-    "Nonpenyelenggara": ["Non detail", "Non site", "Non area", "Non umur", "Rencana", "Rencana baru"],
-    "Riwayat & pemeriksaan": ["Dashboard", "Mingguan sumber", "Minimum", "Kontrol", "Selisih stok", "Kontrol umur", "Sumber"],
-}
-EX_NOTES = {
-    "Inventory": "Posisi stok MB5B pada tanggal laporan. Nilai dan kuantitas mengikuti sumber inventori.",
-    "Transaksi": "Seluruh mutasi pada tahun laporan sampai tanggal posisi stok. Nilai negatif menunjukkan arus keluar.",
-    "Detail umur": "Riwayat pembentuk umur persediaan. Gunakan kondisi Sisa > 0 untuk melihat stok yang masih tersisa.",
-    "Umur site": "Nilai stok tersisa berdasarkan area, site, tahun pembelian, dan kelompok umur.",
-    "Kinerja area": "Capaian adalah Realisasi ÷ Target. Rata-rata capaian antararea bukan capaian gabungan tertimbang.",
-    "Kinerja site": "Capaian adalah Realisasi ÷ Target. Target kosong menghasilkan capaian kosong, bukan nol persen.",
-    "Non site": "Penyerapan negatif mengikuti konvensi workbook asal dan menunjukkan pengurangan stok.",
-    "Non area": "PembelianExcel mengikuti cakupan workbook asal; Pembelian mencakup seluruh site.",
-    "Rencana": "Rencana harian H1–H30 mengurangi sisa kuantitas. Nilai SetelahPlan negatif perlu diperiksa.",
-    "Mutasi bulanan": "Saldo awal + masuk − keluar = saldo akhir. Perubahan adalah rasio terhadap saldo awal bulan.",
-    "Selisih stok": "BedaQty dan BedaRp membandingkan hasil umur dengan posisi MB5B per material, plant, dan jenis.",
-    "Dashboard": "Riwayat bulanan bersumber dari minggu ke-4 dalam setiap bulan, ditambah posisi laporan saat ini.",
-}
-EX_EMPTY = "(Kosong / belum diisi)"
-EX_NONE = "— Tidak digunakan —"
-EX_AGGREGATIONS = ["Total", "Rata-rata", "Jumlah baris", "Nilai terkecil", "Nilai terbesar", "Jumlah unik"]
-EX_NON_ADDITIVE = {"Tahun", "Bulan", "Minggu", "Hari", "ITO", "Harga", "HargaBeli", "HargaJual", "Capaian", "Proporsi", "Perubahan", "Skor"}
-EX_RATIOS = {"Capaian", "Proporsi", "Perubahan"}
-
-
-def ex_numeric_columns(frame):
-    return [c for c in frame.columns if pd.api.types.is_numeric_dtype(frame[c]) and not pd.api.types.is_bool_dtype(frame[c])]
-
-
-def ex_metric_default(frame):
-    numeric = ex_numeric_columns(frame)
-    return next((c for c in ["Nilai", "Jumlah", "Akhir", "Saldo", "Realisasi", "Sisa", "Qty"] if c in numeric), next((c for c in numeric if c not in EX_NON_ADDITIVE), numeric[0] if numeric else None))
-
-
-def ex_filter_frame(frame, query="", categories=None, numeric_rules=None, date_rule=None):
-    """Apply literal AND filters without changing source values or numeric dtypes."""
-    mask = pd.Series(True, index=frame.index)
-    if query and query.strip():
-        matched = pd.Series(False, index=frame.index)
-        for col in frame.columns:
-            matched |= frame[col].astype("string").str.contains(query.strip(), case=False, regex=False, na=False)
-        mask &= matched
-    for col, selected in (categories or {}).items():
-        if not selected:
-            continue
-        if col not in frame:
-            raise ValueError(f"Kolom filter {col} tidak tersedia.")
-        text = frame[col].astype("string")
-        blank = text.isna() | text.str.strip().eq("").fillna(False)
-        mask &= text.fillna("").isin([v for v in selected if v != EX_EMPTY]) | (blank & (EX_EMPTY in selected))
-    operations = {
-        "Sama dengan": lambda s, a, b: s.eq(a),
-        "Tidak sama dengan": lambda s, a, b: s.ne(a) & s.notna(),
-        "Lebih dari": lambda s, a, b: s.gt(a),
-        "Minimal": lambda s, a, b: s.ge(a),
-        "Kurang dari": lambda s, a, b: s.lt(a),
-        "Maksimal": lambda s, a, b: s.le(a),
-        "Di antara": lambda s, a, b: s.between(a, b, inclusive="both"),
-        "Kosong": lambda s, a, b: s.isna(),
-        "Terisi": lambda s, a, b: s.notna(),
-    }
-    for rule in numeric_rules or []:
-        col, op = rule.get("column"), rule.get("operator")
-        if col not in ex_numeric_columns(frame) or op not in operations:
-            raise ValueError("Kolom atau kondisi angka tidak dikenali.")
-        low, high = rule.get("value", 0.0), rule.get("upper", 0.0)
-        if op == "Di antara" and low > high:
-            raise ValueError("Batas bawah kondisi angka tidak boleh melebihi batas atas.")
-        mask &= operations[op](frame[col], low, high).fillna(False)
-    if date_rule:
-        col = date_rule.get("column")
-        if col not in frame:
-            raise ValueError("Kolom tanggal tidak tersedia.")
-        try:
-            if not date_rule.get("start") or not date_rule.get("end"):
-                raise ValueError("missing date")
-            lo, hi = pd.Timestamp(date_rule["start"]), pd.Timestamp(date_rule["end"])
-            if pd.isna(lo) or pd.isna(hi):
-                raise ValueError("missing date")
-        except (ValueError, TypeError, KeyError) as error:
-            raise ValueError("Rentang tanggal harus berisi tanggal awal dan akhir yang valid.") from error
-        if lo > hi:
-            raise ValueError("Tanggal awal tidak boleh melewati tanggal akhir.")
-        dates = pd.to_datetime(frame[col], errors="coerce").dt.normalize()
-        mask &= dates.between(lo.normalize(), hi.normalize(), inclusive="both").fillna(False)
-    return frame.loc[mask].copy()
-
-
-def ex_sort_frame(frame, columns=None, descending=None):
-    valid = [c for c in columns or [] if c in frame]
-    if not valid:
-        return frame.copy()
-    desc = set(descending or [])
-    return frame.sort_values(valid, ascending=[c not in desc for c in valid], na_position="last", kind="stable")
-
-
-def ex_aggregate(frame, value, aggregation):
-    if aggregation == "Jumlah baris":
-        return len(frame)
-    if value not in frame:
-        return None
-    series = frame[value]
-    if aggregation == "Total":
-        if value in EX_NON_ADDITIVE:
-            raise ValueError(f"{value} tidak dijumlahkan. Pilih rata-rata, minimum, atau maksimum.")
-        return series.sum(min_count=1)
-    if aggregation == "Rata-rata":
-        return series.mean()
-    if aggregation == "Nilai terkecil":
-        return series.min()
-    if aggregation == "Nilai terbesar":
-        return series.max()
-    if aggregation == "Jumlah unik":
-        return series.nunique(dropna=True)
-    raise ValueError("Jenis perhitungan tidak dikenali.")
-
-
-def ex_pivot_frame(frame, rows, column=None, value=None, aggregation="Total", max_columns=60):
-    """Build a pivot on every filtered row. Blank groups remain visible."""
-    rows = list(dict.fromkeys(rows or []))
-    if not rows or len(rows) > 3 or any(c not in frame for c in rows):
-        raise ValueError("Pilih satu sampai tiga kolom pengelompokan yang tersedia.")
-    if column == EX_NONE:
-        column = None
-    if column and (column not in frame or column in rows):
-        raise ValueError("Kolom pivot harus tersedia dan berbeda dari pengelompokan baris.")
-    if aggregation not in EX_AGGREGATIONS:
-        raise ValueError("Jenis perhitungan tidak dikenali.")
-    if aggregation != "Jumlah baris" and value not in frame:
-        raise ValueError("Pilih nilai yang akan dihitung.")
-    if aggregation in {"Total", "Rata-rata", "Nilai terkecil", "Nilai terbesar"} and value not in ex_numeric_columns(frame):
-        raise ValueError("Perhitungan ini membutuhkan kolom angka.")
-    if aggregation == "Total" and value in EX_NON_ADDITIVE:
-        raise ValueError(f"{value} adalah rasio, harga satuan, atau penanda waktu; pilih perhitungan selain Total.")
-    title = "Jumlah baris" if aggregation == "Jumlah baris" else f"{aggregation} · {value}"
-    ratio_metric = value in EX_RATIOS and aggregation not in {"Jumlah baris", "Jumlah unik"}
-    if frame.empty:
-        empty = pd.DataFrame(columns=rows + [title])
-        empty.attrs["ratio_columns"] = [title] if ratio_metric else []
-        return empty
-    keys = rows + ([column] if column else [])
-    work = frame[list(dict.fromkeys(keys + ([value] if value else [])))].copy()
-    metric_column = "__ex_metric_value"
-    while metric_column in work:
-        metric_column += "_"
-    if value:
-        work[metric_column] = frame[value]
-    for key in keys:
-        raw = work[key]
-        empty = raw.isna() | raw.astype("string").str.strip().eq("").fillna(False)
-        work[key] = raw.astype(object).where(~empty, EX_EMPTY)
-    if column and work[column].nunique(dropna=False) + len(rows) > max_columns:
-        raise ValueError(f"Pivot melebihi batas {max_columns} kolom. Batasi filter atau pilih kolom pivot dengan kategori lebih sedikit.")
-    grouped = work.groupby(keys, dropna=False, observed=True, sort=False)
-    if aggregation == "Jumlah baris":
-        calculated = grouped.size()
-    elif aggregation == "Total":
-        calculated = grouped[metric_column].sum(min_count=1)
-    elif aggregation == "Jumlah unik":
-        calculated = grouped[metric_column].nunique(dropna=True)
+    if d.empty:
+        st.info(
+            "Tidak ada baris yang sesuai."
+            if n != "Selisih stok"
+            else "Tidak ada selisih stok untuk pilihan ini."
+        )
+        return
+    if n == "Inventory":
+        top = ["Material", "Nama", "Gudang", "Area", "Nilai", "Qty", "Unit", "Harga"]
+        d = d[top + [c for c in d if c not in top]]
+    if n == "Mutasi bulanan":
+        d = d[["Bulan", "Awal", "Masuk", "Keluar", "Akhir", "Perubahan"]]
+    if n.startswith("Kinerja"):
+        d = d.copy()
+        d["Status"] = [
+            "Tanpa target" if t <= 0 else "Tercapai" if a >= t else "Di bawah target"
+            for a, t in zip(d.Realisasi, d.Target)
+        ]
+        d = d[
+            ["Area"]
+            + (["Site"] if "Site" in d else [])
+            + [
+                "Target",
+                "Realisasi",
+                "Capaian",
+                "Status",
+                "Skor",
+                "Saldo",
+                "Jumlah",
+                "BulanIni",
+            ]
+        ]
+    if n in (
+        "Umur",
+        "Non umur",
+        "Umur site",
+        "Non detail",
+        "Non site",
+        "Non area",
+        "Serap tahun",
+        "Kinerja site",
+        "Kinerja area",
+    ):
+        d = d.rename(columns={"Jumlah": "Nilai stok"})
+    cols = list(d)
+    numeric = {c for c in cols if pd.api.types.is_numeric_dtype(d[c]) and c != "Bulan"}
+    sortopts = ["Urutan sumber"] + cols
+    key = "grid_" + n
+    matrix = " × " in n
+    with st.popover("Atur kolom dan urutan", icon=":material/tune:"):
+        order = st.selectbox(
+            "Urutkan menurut", sortopts, key=key + "col", format_func=head
+        )
+        desc = st.selectbox(
+            "Urutan",
+            ["Menurun", "Menaik"],
+            disabled=order == sortopts[0],
+            key=key + "desc",
+        )
+        size = st.selectbox(
+            "Baris per halaman",
+            [15, 30, 50, 100],
+            index=3 if matrix else 1,
+            key=key + "sz",
+        )
+        hidden = st.multiselect("Sembunyikan kolom", cols[1:], key=key + "hide")
+        cols = [c for c in cols if c not in hidden]
+    if order != sortopts[0]:
+        d = d.sort_values(
+            order, ascending=desc == "Menaik", kind="stable", na_position="last"
+        )
+    pages = (len(d) + size - 1) // size
+    if pages > 1:
+        p, caption = st.columns([1, 3])
+        page = p.number_input("Halaman", 1, pages, 1, key=key + str(pages) + "page")
+        caption.caption(
+            f"Halaman {page} dari {angka_id(pages, 0)}. Geser tabel ke kanan untuk melihat kolom berikutnya."
+        )
     else:
-        calculated = grouped[metric_column].agg({"Rata-rata": "mean", "Nilai terkecil": "min", "Nilai terbesar": "max"}[aggregation])
-    if not column:
-        result = calculated.rename(title).reset_index()
-        result.attrs["ratio_columns"] = [title] if ratio_metric else []
-        return result
-    result = calculated.unstack(column, fill_value=0 if aggregation in {"Total", "Jumlah baris", "Jumlah unik"} else None)
-    result = result.reindex(columns=sorted(result.columns, key=lambda v: str(v)))
-    reserved = set(rows)
-    headers = []
-    for old in result.columns:
-        label = str(old)
-        candidate, suffix = label, 2
-        while candidate in reserved:
-            candidate = f"{label} ({suffix})"
-            suffix += 1
-        reserved.add(candidate)
-        headers.append(candidate)
-    result.columns = headers
-    result = result.reset_index()
-    result.attrs["ratio_columns"] = headers if ratio_metric else []
+        page = 1
+    first = (page - 1) * size
+    v = d.iloc[first : first + size]
+    emphasis = next(
+        (
+            z
+            for z in [
+                "Grand Total",
+                "Akhir",
+                "Realisasi",
+                "Nilai stok",
+                "Nilai",
+                "Jumlah",
+                "Sisa",
+            ]
+            if z in numeric and z in cols
+        ),
+        None,
+    )
+    peak = d[emphasis].abs().max() if emphasis else 0
+    arr = ['<div class="bwrap" tabindex="0"><table class="bima"><thead><tr>']
+    for col in cols:
+        cls = "num" if col in numeric else ""
+        arr.append(f'<th class="{cls}">{escape(head(col))}</th>')
+    arr.append("</tr></thead><tbody>")
+    for row in v[cols].itertuples(index=False, name=None):
+        arr.append("<tr>")
+        for col, val in zip(cols, row):
+            css = "num" if col in numeric else ""
+            if pd.isna(val) or val == "":
+                s = "–"
+            elif matrix and col in numeric:
+                disp = angka_id(
+                    val / scale, 0 if scale == 1 and float(val).is_integer() else 2
+                )
+                if val and abs(val / scale) < 0.005:
+                    disp = "&lt;0,005" if val > 0 else "&gt;−0,005"
+                s = f'<span title="{rupiah(val)}">{disp}</span>'
+                if col == emphasis and peak > 0:
+                    css += " mainval"
+                    s += rule(abs(val) * 100 / peak, "#12877d")
+            elif col == "Bulan":
+                s = BULAN[int(val) - 1]
+            elif col == "Status":
+                s = badge(
+                    val,
+                    (
+                        "warn"
+                        if val == "Di bawah target"
+                        else "neutral"
+                        if val == "Tanpa target"
+                        else ""
+                    ),
+                )
+            elif col == "Umur":
+                s = badge(val, "warn" if val == ">1 tahun" else "neutral")
+            elif col in ("Proporsi", "Capaian", "Perubahan"):
+                s = angka_id(val * 100) + "%"
+                if col == "Perubahan":
+                    s = badge(
+                        ("↑ " if val > 0 else "↓ " if val < 0 else "")
+                        + angka_id(abs(val) * 100)
+                        + "%",
+                        "neutral" if val >= 0 else "warn",
+                    )
+                elif col == "Capaian":
+                    s = badge(s, "warn" if val < 1 else "")
+                else:
+                    s += rule(100 * val, "#168e84")
+            elif col in numeric:
+                s = (
+                    str(int(val))
+                    if col == "Tahun"
+                    else angka_id(
+                        val,
+                        (
+                            0
+                            if col in ("Skor", "Hari", "Baris")
+                            or (n == "Kontrol" and col == "Jumlah")
+                            else 2
+                        ),
+                    )
+                )
+                if col == emphasis and peak > 0:
+                    css += " mainval"
+                    s += rule(
+                        100 * abs(val) / peak, "#188e85" if val >= 0 else "#c97828"
+                    )
+                elif (
+                    col in ("Selisih", "BedaRp", "BedaQty", "Terlewat")
+                    and abs(val) > 0.01
+                ):
+                    s = badge(s, "warn")
+            elif isinstance(val, dt.date):
+                s = val.strftime("%d/%m/%Y")
+            else:
+                s = escape(str(val))
+                if len(s) > 24:
+                    css += " txt"
+            arr.append(f'<td class="{css}">{s}</td>')
+        arr.append("</tr>")
+    arr.append("</tbody>")
+    sums = set()
+    if matrix:
+        sums = numeric
+    elif n in ("Inventory", "Stok per lokasi", "Kategori", "Transaksi"):
+        sums = {"Nilai"}
+    elif n in ("Mutasi area", "Mutasi site"):
+        sums = {"Saldo", "Masuk", "Keluar", "Akhir", "MB5B"}
+    elif n == "Mutasi bulanan":
+        sums = {"Masuk", "Keluar"}
+    elif n.startswith("Kinerja"):
+        sums = {"Target", "Realisasi", "Nilai stok"}
+    elif n in (
+        "Umur",
+        "Umur site",
+        "Non area",
+        "Non site",
+        "Non detail",
+        "Non umur",
+        "Pengadaan",
+    ):
+        sums = {"Nilai stok", "Jumlah"}
+    if sums.intersection(cols[1:]):
+        arr.append("<tfoot><tr><td>Total</td>")
+        for c in cols[1:]:
+            cell = ""
+            if c in sums and c in numeric:
+                value = d[c].sum(min_count=1)
+                if pd.notna(value):
+                    disp = angka_id(
+                        value / scale,
+                        0 if scale == 1 and float(value).is_integer() else 2,
+                    )
+                    cell = f'<span title="{rupiah(value)}">{disp}</span>'
+            arr.append(f'<td class="num">{cell}</td>')
+        arr.append("</tr></tfoot>")
+    arr.append("</table></div>")
+    html("".join(arr))
+    st.caption(
+        f"Baris {angka_id(first + 1, 0)}–{angka_id(first + len(v), 0)} dari {angka_id(len(d), 0)}"
+        + (
+            f"  ·  Batang membandingkan {head(emphasis).lower()} dengan nilai absolut tertinggi."
+            if emphasis and peak > 0
+            else ""
+        )
+    )
+
+
+def ranking(group, limit=5, color="#147f79"):
+    s = group.sort_values(ascending=False)
+    if s.empty or s.abs().max() == 0:
+        st.caption("Belum ada nilai untuk ditampilkan.")
+        return
+    rows = []
+    for i, (name, v) in enumerate(s.iloc[:limit].items(), 1):
+        title = escape(str(name).removeprefix("BIMA Site ") or "Belum dipetakan")
+        pct = angka_id(100 * v / s.sum(), 1) + "%" if s.sum() > 0 else ""
+        rows.append(
+            f'<div class="rank"><span class="rankno">{i:02d}</span><div class="name">{title}{rule(abs(v) * 100 / s.abs().max(), color)}</div><strong title="{rupiah(v)}">{singkat(v)}<small>{pct}</small></strong></div>'
+        )
+    html("".join(rows))
+
+
+def legend(colors):
+    html(
+        '<div class="keyrow">'
+        + "".join(
+            f'<span><b style="background:{c}"></b>{escape(k)}</span>'
+            for k, c in colors.items()
+        )
+        + "</div>"
+    )
+
+
+def plot(chart, h=225):
+    st.altair_chart(
+        chart.properties(height=h)
+        .configure_axis(
+            labelColor="#456078",
+            gridColor="#e4edf2",
+            domain=False,
+            ticks=False,
+            labelPadding=8,
+            labelFontSize=12,
+        )
+        .configure_view(stroke=None),
+        width="stretch",
+        theme=None,
+    )
+
+
+def grouped(df, key, colors):
+    import altair as alt
+
+    data = df[[key] + list(colors)].melt(key, var_name="Jenis", value_name="Nominal")
+    if data.empty:
+        return
+    base = 1e9 if data.Nominal.abs().max() >= 1e9 else 1e6
+    data["Nilai"] = data.Nominal.map(rupiah)
+    data["Skala"] = data.Nominal / base
+    legend(colors)
+    g = (
+        alt.Chart(data)
+        .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+        .encode(
+            x=alt.X(
+                key + ":N",
+                title=None,
+                sort=None,
+                axis=alt.Axis(labelAngle=0, labelOverlap=True),
+            ),
+            xOffset=alt.XOffset("Jenis:N", sort=list(colors)),
+            y=alt.Y("Skala:Q", title="Rp miliar" if base == 1e9 else "Rp juta"),
+            color=alt.Color(
+                "Jenis:N",
+                scale=alt.Scale(domain=list(colors), range=list(colors.values())),
+                legend=None,
+            ),
+            tooltip=[key + ":N", "Jenis:N", "Nilai:N"],
+        )
+    )
+    plot(g)
+
+
+def dua():
+    a, b = st.columns([1.15, 1], gap="medium")
+    return a.container(border=True, key="panel_kiri"), b.container(
+        border=True, key="panel_kanan"
+    )
+
+
+def desain():
+    html("""<style>
+    [data-testid=stSidebar] [data-testid=stSidebarUserContent]{padding-inline:12px!important}
+    .st-key-nav [data-testid=stRadioOption]>div>div:first-child:not([data-testid]){display:none!important}
+    .st-key-nav [role=radiogroup] label p span[role=img]{font-size:19px!important}
+    .st-key-nav [role=radiogroup] label p{line-height:1.55!important}
+    .stApp [data-testid=stCaptionContainer]{opacity:1!important;color:#405a71!important}
+    .st-key-nav label input[type=radio]{position:absolute!important;opacity:0!important;width:1px!important;height:1px!important}
+    .st-key-nav [role=radiogroup] label p{font-size:14px!important;gap:7px!important}
+    [data-testid=stSidebar] [data-testid=stIconMaterial]{color:#e2eef9}
+    .stApp [data-testid=stCaptionContainer] p{color:#425d73!important;opacity:1!important}
+    [data-testid=stSidebar] [data-testid=stSidebarCollapseButton] button{color:#fff}
+    .bwrap{max-height:465px}
+    .stMainBlockContainer{max-width:1510px;padding:3.8rem 3vw 4rem}
+    .stApp{background:#f3f6fa}
+    [data-testid=stSidebar]{background:#102a43;min-width:245px!important;max-width:265px!important}
+    [data-testid=stSidebar] [data-testid=stSidebarUserContent]{padding:0 17px}
+    [data-testid=stSidebar] button svg{color:#fff}
+    .brand{display:flex;align-items:center;gap:12px;margin:4px 8px 32px;color:white;letter-spacing:.05em;font-size:23px;font-weight:800}
+    .brand small{display:block;font-size:12px;color:#c5d9ec;font-weight:500;letter-spacing:0}
+    .brand svg{width:40px}
+    .st-key-nav [role=radiogroup]{display:flex;flex-direction:column;align-items:stretch;padding:0;gap:5px;background:none}
+    .st-key-nav [role=radiogroup] label{padding:12px 10px;justify-content:flex-start}
+    .st-key-nav [role=radiogroup] label p{color:#d7e4ef!important;font-size:15px;font-weight:500;display:flex;gap:10px;align-items:center}
+    .st-key-nav [role=radiogroup] label:hover{background:#203e59}
+    .st-key-nav [role=radiogroup] label:has(input:checked){background:#125b61;box-shadow:inset 3px 0 #62dec7}
+    .st-key-nav [role=radiogroup] label:has(input:checked) p{color:white!important;font-weight:700}
+    .st-key-nav [role=radiogroup] label:nth-last-child(2){margin-top:14px}
+    .kicker{font-size:12px;letter-spacing:.12em;color:#08766d;font-weight:750}
+    .title3{font-size:clamp(26px,2.4vw,36px);font-weight:760;letter-spacing:-.04em;line-height:1.35;margin:3px 0 6px}
+    .statgrid{margin:0 0 16px;gap:12px}
+    .stat{position:relative;padding:16px;box-shadow:0 3px 6px #20335304}
+    .stat:first-child{background:linear-gradient(120deg,#123959,#11595f)}
+    .stat b{font-size:clamp(19px,1.7vw,29px);font-variant-numeric:tabular-nums}
+    .stat .lab:before,.dot3{content:"";display:inline-block;width:9px;height:9px;background:var(--clr,#55dec8);border-radius:3px;margin-right:8px}
+    .stat:nth-child(2){--clr:#dd8c36}.stat:nth-child(3){--clr:#18897d}.stat:nth-child(4){--clr:#6573c8}
+    .bwrap table.bima tbody td{font-size:14px;padding:11px 12px}
+    .bwrap table.bima th{padding:13px 12px;background:#193c56;font-size:14px}
+    .bwrap table.bima tfoot td{position:sticky;bottom:0;background:#d8f2ef!important;color:#064f50;font-weight:750;z-index:2;border-top:2px solid #84c4bb;padding:14px 12px}
+    .bwrap table.bima tfoot td:first-child{z-index:4}
+    .bwrap table.bima td.mainval{background:#eaf8f6}
+    .bwrap table.bima tbody tr:hover td{background:#dceefc!important}
+    .bwrap table.bima tbody tr:hover td:first-child{box-shadow:inset 4px 0 #158376}
+    .ringbox{display:flex;gap:24px;align-items:center;flex-wrap:wrap;padding:16px 0;min-height:238px}
+    .ring{width:156px;height:156px;border-radius:100%;display:grid;place-items:center;margin:auto}
+    .hole{background:white;width:116px;height:116px;border-radius:50%;display:grid;align-content:center;text-align:center;font-size:13px;color:#52687b}
+    .hole b{font-size:22px;color:#102e48;letter-spacing:-.04em}
+    .shares{flex:1;min-width:165px}
+    .share{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;padding:8px 0;border-bottom:1px solid #e5edf2;font-variant-numeric:tabular-nums}
+    .share small{display:block;padding-left:17px;color:#52687b;font-size:13px}
+    .share b{white-space:nowrap}
+    @media(max-width:1130px){.statgrid{grid-template-columns:repeat(2,1fr)}}
+    @media(max-width:680px){.stMainBlockContainer{padding:3.8rem 13px 3rem}.stat{padding:12px}.stat b{font-size:17px}.statgrid{gap:8px}.bwrap table.bima td:first-child{max-width:114px;min-width:98px}.bwrap table.bima :is(th,td){font-size:13px!important;padding:10px!important}.ringbox{gap:10px}.stat .lab:before{display:none}}
+    </style>""")
+
+
+def rekap_pivot(data):
+    result = {}
+    for x, y in [("Gudang", "Area"), ("Kategori", "Area"), ("Gudang", "Kategori")]:
+        m = data.groupby([x, y], sort=True)["Nilai"].sum().unstack(y)
+        m["Grand Total"] = m.sum(axis=1)
+        result[x + " × " + y] = m.sort_values(
+            "Grand Total", ascending=False, kind="stable"
+        ).reset_index()
     return result
 
 
-def ex_prefix(table):
-    return "ex_view_" + table + "__"
-
-
-def ex_default_settings(frame):
-    cols = list(frame.columns)
-    numeric = ex_numeric_columns(frame)
-    metric = ex_metric_default(frame)
-    dims = [c for c in cols if c not in numeric or c in {"Bulan", "Tahun", "Minggu"}]
-    preferred = next((c for c in ["Area", "Site", "Umur", "Kategori", "Bulan", "Gudang"] if c in dims), dims[0] if dims else cols[0])
-    default_cols = [c for c in ["Area", "Site", "Plant", "Material", "Nama", "Jenis", "Qty", "Nilai", "Kategori", "Subkategori", "Gudang", "Umur", "Sisa", "Jumlah", "Posting", "Gerak", "PO"] if c in cols]
-    if len(cols) <= 16:
-        default_cols = cols
-    elif not default_cols:
-        default_cols = cols[:16]
-    default = {
-        "query": "", "facets": [c for c in ["Area", "Site", "Jenis"] if c in cols],
-        "columns": default_cols, "sort": [], "descending": [], "page_size": 50,
-        "page": 1, "metric": metric, "metric_agg": "Rata-rata" if metric in EX_NON_ADDITIVE else "Total",
-        "number_count": 0, "date_column": EX_NONE,
-        "pivot_rows": [preferred], "pivot_column": EX_NONE, "pivot_value": metric or cols[0],
-        "pivot_agg": "Rata-rata" if metric in EX_NON_ADDITIVE else ("Total" if metric else "Jumlah baris"),
-        "chart_dimension": preferred, "chart_value": metric or cols[0],
-        "chart_agg": "Rata-rata" if metric in EX_NON_ADDITIVE else ("Total" if metric else "Jumlah baris"),
-        "chart_type": "Batang", "chart_top": 10,
-    }
-    for slot in range(3):
-        default.update({f"n{slot}_column": metric, f"n{slot}_operator": "Minimal", f"n{slot}_value": 0.0, f"n{slot}_upper": 0.0})
-    return default
-
-
-def ex_jsonable(value):
-    if isinstance(value, (dt.date, dt.datetime, pd.Timestamp)):
-        return value.isoformat()
-    if isinstance(value, (list, tuple)):
-        return [ex_jsonable(item) for item in value]
-    if isinstance(value, dict):
-        return {str(k): ex_jsonable(v) for k, v in value.items()}
-    if isinstance(value, np.generic):
-        return value.item()
-    return value
-
-
-def ex_snapshot(table, frame):
-    prefix = ex_prefix(table)
-    settings = ex_default_settings(frame)
-    for key in st.session_state:
-        if key.startswith(prefix):
-            field = key[len(prefix):]
-            if field in settings or field.startswith("facet_") or field == "date_range":
-                settings[field] = ex_jsonable(st.session_state[key])
-    return {"version": 1, "table": table, "settings": settings}
-
-
-def ex_validate_view(payload, results):
-    """Validate a portable JSON preset; never interpret code or arbitrary objects."""
-    if not isinstance(payload, dict) or type(payload.get("version")) is not int or payload.get("version") != 1:
-        raise ValueError("Format tampilan tidak dikenali. Gunakan berkas JSON versi 1 dari aplikasi ini.")
-    table = payload.get("table")
-    if not isinstance(table, str) or table not in results:
-        raise ValueError("Tabel dalam tampilan tersimpan belum tersedia pada laporan ini.")
-    incoming = payload.get("settings")
-    if not isinstance(incoming, dict) or not all(isinstance(key, str) for key in incoming):
-        raise ValueError("Pengaturan tampilan harus berupa objek JSON.")
-    frame = results[table]
-    defaults = ex_default_settings(frame)
-    clean = dict(defaults)
-    numeric = ex_numeric_columns(frame)
-    valid = set(frame.columns)
-    active_rules = incoming.get("number_count", 0)
-    if type(active_rules) is not int or not 0 <= active_rules <= 3:
-        raise ValueError("Jumlah kondisi angka harus bilangan bulat antara nol dan tiga.")
-    operators = ["Sama dengan", "Tidak sama dengan", "Lebih dari", "Minimal", "Kurang dari", "Maksimal", "Di antara", "Kosong", "Terisi"]
-    for slot in range(active_rules):
-        chosen = incoming.get(f"n{slot}_column")
-        if not isinstance(chosen, str) or chosen not in numeric:
-            raise ValueError("Kolom pada kondisi angka tersimpan tidak tersedia. Perbarui tampilan pada sumber asal atau atur kembali filter.")
-        operator = incoming.get(f"n{slot}_operator")
-        if not isinstance(operator, str) or operator not in operators:
-            raise ValueError("Kondisi angka pada tampilan tersimpan tidak lengkap atau tidak dikenali.")
-        for suffix in ([] if operator in {"Kosong", "Terisi"} else ["value", "upper"] if operator == "Di antara" else ["value"]):
-            threshold = incoming.get(f"n{slot}_{suffix}")
-            if type(threshold) not in {int, float} or not math.isfinite(threshold):
-                raise ValueError("Batas kondisi angka tersimpan harus angka yang valid.")
-        if operator == "Di antara" and incoming[f"n{slot}_value"] > incoming[f"n{slot}_upper"]:
-            raise ValueError("Batas bawah kondisi angka tidak boleh melebihi batas atas.")
-    active_date = incoming.get("date_column", EX_NONE)
-    if active_date != EX_NONE and (not isinstance(active_date, str) or active_date not in valid or not pd.api.types.is_datetime64_any_dtype(frame[active_date])):
-        raise ValueError("Kolom tanggal pada tampilan tersimpan tidak tersedia pada laporan ini.")
-    if active_date != EX_NONE:
-        date_range = incoming.get("date_range")
-        if not isinstance(date_range, (list, tuple)) or len(date_range) != 2:
-            raise ValueError("Filter tanggal tersimpan harus memiliki tanggal awal dan akhir yang lengkap.")
-        try:
-            if not all(isinstance(value, (str, dt.date)) for value in date_range):
-                raise ValueError("wrong date type")
-            parsed_range = [dt.date.fromisoformat(str(value)) for value in date_range]
-            if parsed_range[0] > parsed_range[1]:
-                raise ValueError("reversed dates")
-        except (ValueError, TypeError) as error:
-            raise ValueError("Rentang tanggal tersimpan tidak valid. Gunakan dua tanggal YYYY-MM-DD yang berurutan.") from error
-        clean["date_range"] = parsed_range
-    for key, value in incoming.items():
-        if key.startswith("facet_") and value and key[6:] not in valid:
-            raise ValueError(f"Kolom filter {key[6:]} tidak tersedia. Filter tersimpan tidak diterapkan agar cakupan data tidak berubah tanpa diketahui.")
-    list_fields = {"columns", "sort", "descending", "facets", "pivot_rows"}
-    col_fields = {"metric", "pivot_value", "chart_value", "chart_dimension"} | {f"n{i}_column" for i in range(3)}
-    for key, value in incoming.items():
-        if key in list_fields and (not isinstance(value, list) or not all(isinstance(v, str) for v in value)):
-            raise ValueError(f"Pengaturan {key} harus berupa daftar nama kolom.")
-        if key.startswith("facet_") and (not isinstance(value, list) or not all(isinstance(v, (str, int, float)) and not isinstance(v, bool) for v in value)):
-            raise ValueError("Pilihan filter kategori harus berupa daftar nilai sederhana.")
-        if key in col_fields | {"pivot_column", "date_column", "metric_agg", "pivot_agg", "chart_agg", "chart_type", "query"} and value is not None and not isinstance(value, str):
-            raise ValueError(f"Pengaturan {key} harus berupa teks.")
-        if key in list_fields and isinstance(value, list):
-            clean[key] = list(dict.fromkeys(v for v in value[:1000] if isinstance(v, str) and v in valid))
-        elif key.startswith("facet_") and key[6:] in valid and isinstance(value, list):
-            clean[key] = [str(v) for v in value[:2000] if isinstance(v, (str, int, float))][:2000]
-        elif key in col_fields and isinstance(value, str) and value in valid:
-            if key == "metric" or key.startswith("n"):
-                if value in numeric:
-                    clean[key] = value
-            else:
-                clean[key] = value
-        elif key in {"pivot_column", "date_column"} and isinstance(value, str) and (value == EX_NONE or value in valid):
-            clean[key] = value
-        elif key in {"metric_agg", "pivot_agg", "chart_agg"} and value in EX_AGGREGATIONS:
-            clean[key] = value
-        elif key == "query" and isinstance(value, str):
-            clean[key] = value[:1000]
-        elif key == "page_size" and value in [25, 50, 100, 250, 500]:
-            clean[key] = int(value)
-        elif key == "number_count" and type(value) is int and 0 <= value <= 3:
-            clean[key] = value
-        elif key == "chart_top" and value in [5, 10, 15, 20, 30, 50]:
-            clean[key] = int(value)
-        elif key == "chart_type" and value in ["Batang", "Garis"]:
-            clean[key] = value
-        elif re.fullmatch(r"n[0-2]_(value|upper)", key) and isinstance(value, (int, float)) and math.isfinite(value):
-            clean[key] = float(value)
-        elif re.fullmatch(r"n[0-2]_operator", key) and value in ["Sama dengan", "Tidak sama dengan", "Lebih dari", "Minimal", "Kurang dari", "Maksimal", "Di antara", "Kosong", "Terisi"]:
-            clean[key] = value
-        elif key == "date_range" and active_date == EX_NONE and isinstance(value, list) and len(value) == 2:
-            try:
-                clean[key] = [dt.date.fromisoformat(str(v)[:10]) for v in value]
-            except (ValueError, TypeError):
-                pass
-    clean["pivot_rows"] = clean["pivot_rows"][:3]
-    clean["page"] = 1
-    if not clean["columns"]:
-        clean["columns"] = defaults["columns"]
-    if not clean["pivot_rows"]:
-        clean["pivot_rows"] = defaults["pivot_rows"]
-    return {"version": 1, "table": table, "settings": clean}
-
-
-def ex_restore_settings(table, frame, settings):
-    prefix = ex_prefix(table)
-    for field, value in settings.items():
-        key = prefix + field
-        if key not in st.session_state:
-            if field == "date_range" and isinstance(value, (tuple, list)):
-                try:
-                    value = tuple(dt.date.fromisoformat(str(v)[:10]) for v in value)
-                except (ValueError, TypeError):
-                    continue
-            st.session_state[key] = value
-
-
-def ex_reset_view(table):
-    prefix = ex_prefix(table)
-    for key in list(st.session_state):
-        if key.startswith(prefix) or key.startswith("ex_export_" + table):
-            del st.session_state[key]
-    st.session_state.setdefault("ex_live_views", {}).pop(table, None)
-
-
-def ex_select(label, options, key, default=None, **kwargs):
-    options = list(options)
-    if not options:
-        return None
-    if st.session_state.get(key) not in options:
-        st.session_state[key] = default if default in options else options[0]
-    return st.selectbox(label, options, key=key, **kwargs)
-
-
-def ex_multiselect(label, options, key, default=None, **kwargs):
-    options = list(options)
-    current = st.session_state.get(key, default or [])
-    if not isinstance(current, list):
-        current = list(current) if isinstance(current, tuple) else []
-    clean = [v for v in current if v in options]
-    st.session_state[key] = clean
-    return st.multiselect(label, options, key=key, **kwargs)
-
-
-def ex_export_controls(frame, table, mode, revision, view, cutoff):
-    token = "ex_export_" + table + "_" + mode
-    settings = dict(view.get("settings", {}))
-    settings.pop("page", None)
-    signature = json.dumps({"revision": revision, "table": table, "mode": mode, "settings": settings}, sort_keys=True, ensure_ascii=False, default=str)
-    c1, c2, c3 = st.columns([1.2, 1, 1])
-    if c1.button("Siapkan unduhan " + ("pivot" if mode == "pivot" else "hasil filter"), key=token + "_prepare", disabled=frame.empty, icon=":material/download:", width="stretch"):
-        try:
-            with st.spinner("Menyiapkan seluruh baris hasil pilihan…"):
-                info = pd.DataFrame({"Pengaturan": ["Tabel", "Tanggal posisi", "Isi", "Baris", "Pengaturan tampilan"], "Nilai": [table, str(cutoff), mode, str(len(frame)), json.dumps(view, ensure_ascii=False, default=str)]})
-                payload = {"signature": signature, "csv": safe_csv_bytes(frame), "xlsx": None}
-                try:
-                    payload["xlsx"] = ekspor({"Hasil": frame, "Pengaturan": info})
-                except ValueError as error:
-                    payload["excel_error"] = str(error)
-                st.session_state[token] = payload
-        except (ValueError, TypeError, OverflowError) as error:
-            st.error(f"Unduhan belum dapat disiapkan: {error}")
-    ready = st.session_state.get(token, {})
-    if ready.get("signature") == signature:
-        filename = re.sub(r"[^A-Za-z0-9_-]+", "_", table).strip("_") + "_" + mode
-        if ready.get("xlsx") is not None:
-            c2.download_button("Excel", ready["xlsx"], filename + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key=token + "_xlsx", width="stretch")
-        elif ready.get("excel_error"):
-            c2.caption("Excel belum tersedia.")
-        c3.download_button("CSV", ready["csv"], filename + ".csv", "text/csv", key=token + "_csv", width="stretch")
-        if ready.get("excel_error"):
-            st.warning("CSV tetap tersedia. " + ready["excel_error"])
-    st.caption("Unduhan mencakup seluruh baris hasil filter dan urutan kolom pilihan; tidak terbatas pada halaman tabel.")
-
-
-def ex_pagination(frame, prefix, page_size=50):
-    pages = max(1, math.ceil(len(frame) / page_size))
-    key = prefix + "page"
-    st.session_state[key] = min(max(1, int(st.session_state.get(key, 1))), pages)
-    left, right = st.columns([4, 1])
-    page = right.number_input("Halaman", min_value=1, max_value=pages, step=1, key=key)
-    start = (page - 1) * page_size
-    left.caption(f"Baris {angka_id(start + 1 if len(frame) else 0, 0)}–{angka_id(min(start + page_size, len(frame)), 0)} dari {angka_id(len(frame), 0)} · halaman {page} / {pages}")
-    return frame.iloc[start:start + page_size]
-
-
-def ex_render_pivot(frame, table, prefix, revision, cutoff):
-    st.caption("Susun ringkasan seperti PivotTable. Perhitungan menggunakan seluruh hasil filter di atas.")
-    a, b = st.columns([1.4, 1])
-    with a:
-        rows = ex_multiselect("Kelompok baris (maksimal 3)", list(frame.columns), prefix + "pivot_rows", max_selections=3)
-    with b:
-        column = ex_select("Pecah ke kolom", [EX_NONE] + [c for c in frame if c not in rows], prefix + "pivot_column")
-    a, b = st.columns(2)
-    with a:
-        aggregation = ex_select("Perhitungan pivot", EX_AGGREGATIONS, prefix + "pivot_agg")
-    values = list(frame.columns) if aggregation in {"Jumlah baris", "Jumlah unik"} else ex_numeric_columns(frame)
-    if aggregation == "Total":
-        values = [c for c in values if c not in EX_NON_ADDITIVE]
-    with b:
-        value = ex_select("Nilai pivot", values, prefix + "pivot_value", disabled=aggregation == "Jumlah baris")
-    if not rows:
-        st.info("Pilih sedikitnya satu kelompok baris untuk membuat pivot.")
+def komposisi(s):
+    if s.sum() <= 0 or (s < 0).any():
+        ranking(s, len(s))
         return
-    if value in EX_RATIOS and aggregation == "Rata-rata":
-        st.info("Rata-rata rasio dihitung sederhana per baris. Ini tidak sama dengan membagi total realisasi dengan total target.")
-    try:
-        pivot = ex_pivot_frame(frame, rows, column, value, aggregation)
-    except ValueError as error:
-        st.warning(str(error))
-        return
-    if pivot.empty:
-        st.info("Belum ada baris untuk diringkas. Longgarkan filter di atas.")
-        return
-    st.caption(f"{angka_id(len(pivot), 0)} kelompok · {len(pivot.columns)} kolom · {aggregation}" + (f" {value}" if aggregation != "Jumlah baris" else ""))
-    page = ex_pagination(pivot, prefix + "pivot_", 100)
-    render_table(page, key=prefix + "pivot_grid", height=min(540, 42 + 35 * max(1, len(page))))
-    ex_export_controls(pivot, table, "pivot", revision, ex_snapshot(table, frame), cutoff)
-
-
-def ex_render_chart(frame, prefix):
-    import altair as alt
-    st.caption("Atur sumbu dan perhitungan. Grafik selalu memakai seluruh hasil filter, termasuk baris di halaman berikutnya.")
-    a, b, c = st.columns(3)
-    with a:
-        dimension = ex_select("Kelompok / sumbu", list(frame.columns), prefix + "chart_dimension")
-    with b:
-        aggregation = ex_select("Perhitungan grafik", EX_AGGREGATIONS, prefix + "chart_agg")
-    values = list(frame.columns) if aggregation in {"Jumlah baris", "Jumlah unik"} else ex_numeric_columns(frame)
-    if aggregation == "Total":
-        values = [c for c in values if c not in EX_NON_ADDITIVE]
-    with c:
-        value = ex_select("Nilai grafik", values, prefix + "chart_value", disabled=aggregation == "Jumlah baris")
-    a, b = st.columns(2)
-    ordered_dimension = bool(dimension and (pd.api.types.is_datetime64_any_dtype(frame[dimension]) or pd.api.types.is_numeric_dtype(frame[dimension])))
-    with a:
-        chart_type = ex_select("Jenis grafik", ["Batang", "Garis"] if ordered_dimension else ["Batang"], prefix + "chart_type")
-    with b:
-        top = ex_select("Jumlah kelompok ditampilkan", [5, 10, 15, 20, 30, 50], prefix + "chart_top", 10)
-    if frame.empty or not dimension:
-        st.info("Tidak ada data untuk digambarkan. Longgarkan filter di atas.")
-        return
-    if value in EX_RATIOS and aggregation == "Rata-rata":
-        st.caption("Rata-rata rasio bersifat sederhana per baris dan bukan capaian tertimbang.")
-    try:
-        chart_data = ex_pivot_frame(frame, [dimension], value=value, aggregation=aggregation)
-    except ValueError as error:
-        st.warning(str(error))
-        return
-    metric = chart_data.columns[-1]
-    groups = len(chart_data)
-    ratio_metric = value in EX_RATIOS and aggregation not in {"Jumlah baris", "Jumlah unik"}
-    metric_axis = alt.Axis(format=".0%") if ratio_metric else alt.Axis()
-    tooltip_format = ".2%" if ratio_metric else ",.2f"
-    if chart_type == "Garis":
-        chart_data = chart_data[chart_data[dimension].ne(EX_EMPTY)].sort_values(dimension).tail(top)
-        st.caption(f"Menampilkan {len(chart_data)} dari {groups} kelompok terakhir menurut {dimension}.")
-        axis_type = "temporal" if pd.api.types.is_datetime64_any_dtype(frame[dimension]) else "quantitative"
-        chart = alt.Chart(chart_data).mark_line(point=True, strokeWidth=3, color="#087F8C").encode(
-            x=alt.X(field=dimension, type=axis_type, title=dimension),
-            y=alt.Y(field=metric, type="quantitative", title=metric, scale=alt.Scale(zero=False), axis=metric_axis),
-            tooltip=[alt.Tooltip(field=dimension, type=axis_type), alt.Tooltip(field=metric, type="quantitative", format=tooltip_format)],
-        ).properties(height=330)
-    else:
-        chart_data = chart_data.sort_values(metric, ascending=False, na_position="last", kind="stable").head(top)
-        chart_data[dimension] = chart_data[dimension].astype(str)
-        st.caption(f"Menampilkan {len(chart_data)} dari {groups} kelompok dengan nilai terbesar. Kelompok lain tetap ada dalam hasil filter dan pivot.")
-        chart = alt.Chart(chart_data).mark_bar(color="#087F8C", cornerRadiusEnd=4).encode(
-            x=alt.X(field=metric, type="quantitative", title=metric, axis=metric_axis),
-            y=alt.Y(field=dimension, type="nominal", title=None, sort="-x", axis=alt.Axis(labelLimit=220)),
-            tooltip=[alt.Tooltip(field=dimension, type="nominal"), alt.Tooltip(field=metric, type="quantitative", format=tooltip_format)],
-        ).properties(height=max(250, min(800, len(chart_data) * 30)))
-    st.altair_chart(chart, width="stretch")
-
-
-def render_explorer(results, cutoff, revision=0):
-    st.caption("Pilih data, susun tampilan, lalu lihat tabel, pivot, atau grafik dengan filter yang sama.")
-    ss = st.session_state
-    live = ss.setdefault("ex_live_views", {})
-    pending = ss.pop("ex_pending_view", None)
-    if pending:
-        try:
-            pending = ex_validate_view(pending, results)
-            target = pending["table"]
-            ex_reset_view(target)
-            ss["ex_table"] = target
-            ss["ex_group"] = next((g for g, tables in EX_GROUPS.items() if target in tables), "Semua laporan")
-            ex_restore_settings(target, results[target], pending["settings"])
-            live[target] = pending
-            ss["ex_notice"] = "Tampilan berhasil dimuat. Filter menyesuaikan data yang tersedia."
-        except (ValueError, TypeError, KeyError) as error:
-            st.error(f"Tampilan belum dapat dimuat: {error}")
-    if ss.pop("ex_notice", None):
-        st.success("Tampilan berhasil dimuat. Filter menyesuaikan data yang tersedia.")
-    available_groups = [g for g, tables in EX_GROUPS.items() if any(t in results for t in tables)] + ["Semua laporan"]
-    a, b = st.columns([1, 2])
-    with a:
-        group = ex_select("Kelompok laporan", available_groups, "ex_group")
-    tables = list(results) if group == "Semua laporan" else [t for t in EX_GROUPS[group] if t in results]
-    with b:
-        table = ex_select("Tabel sumber analisis", tables, "ex_table")
-    if not table:
-        st.info("Laporan belum tersedia.")
-        return
-    frame = results[table]
-    if not len(frame.columns):
-        st.info("Tabel ini belum mempunyai kolom.")
-        return
-    prefix = ex_prefix(table)
-    saved_live = live.get(table, {}).get("settings", ex_default_settings(frame))
-    ex_restore_settings(table, frame, saved_live)
-    if table in EX_NOTES:
-        st.caption(EX_NOTES[table])
-    with st.expander("Tampilan tersimpan · simpan, muat, atau pindahkan pengaturan"):
-        st.caption("Simpanan sesi berlaku selama sesi terbuka. Unduh JSON untuk memakainya kembali; berkas ini berisi pengaturan, tanpa isi tabel.")
-        saved = ss.setdefault("ex_saved_views", {})
-        a, b, c = st.columns([2, 1, 1])
-        name = a.text_input("Nama tampilan", placeholder="Contoh: Stok lama Area 1", key="ex_save_name", max_chars=80)
-        if b.button("Simpan tampilan", key="ex_save", width="stretch", disabled=not name.strip()):
-            saved[name.strip()] = ex_snapshot(table, frame)
-            st.success("Tampilan disimpan di sesi ini.")
-        c.button("Reset tampilan", key="ex_reset", on_click=ex_reset_view, args=(table,), width="stretch")
-        if saved:
-            a, b = st.columns([3, 1])
-            selected = a.selectbox("Tampilan milik sesi ini", list(saved), key="ex_saved_selected")
-            if b.button("Muat tampilan", key="ex_load", width="stretch"):
-                ss["ex_pending_view"] = saved[selected]
-                st.rerun()
-        a, b = st.columns(2)
-        with a:
-            st.download_button("Unduh pengaturan JSON", json.dumps(ex_snapshot(table, frame), indent=2, ensure_ascii=False, default=str).encode("utf-8"), "Tampilan_BIMA.json", "application/json", key="ex_json_download", width="stretch")
-        with b:
-            imported = st.file_uploader("Muat pengaturan JSON", type=["json"], key="ex_json_upload")
-            if imported is not None and st.button("Terapkan berkas tampilan", key="ex_json_apply"):
-                try:
-                    if imported.size > 256_000:
-                        raise ValueError("Berkas pengaturan terlalu besar; batas 256 KB.")
-                    payload = json.loads(imported.getvalue().decode("utf-8-sig"))
-                    ss["ex_pending_view"] = ex_validate_view(payload, results)
-                    st.rerun()
-                except (ValueError, TypeError, KeyError, UnicodeError) as error:
-                    st.error(f"Pengaturan tidak valid: {error}")
-    query = st.text_input("Cari pada semua kolom", placeholder="Nama material, nomor PO, site, atau kata lain…", key=prefix + "query")
-    numeric = ex_numeric_columns(frame)
-    dates = [c for c in frame if pd.api.types.is_datetime64_any_dtype(frame[c])]
-    categories = [c for c in frame if (c not in numeric and c not in dates) or c in {"Tahun", "Bulan", "Minggu"}]
-    categories = [c for c in categories if frame[c].nunique(dropna=False) <= 2000]
-    with st.expander("Atur filter", expanded=True):
-        facets = ex_multiselect("Kolom kategori yang ingin difilter", categories, prefix + "facets")
-        selected_categories = {}
-        for first in range(0, len(facets), 3):
-            slots = st.columns(3)
-            for slot, col in zip(slots, facets[first:first + 3]):
-                text = frame[col].astype("string")
-                blank = text.isna() | text.str.strip().eq("").fillna(False)
-                options = sorted(text[~blank].dropna().unique().tolist(), key=lambda v: str(v).casefold())
-                if blank.any():
-                    options = [EX_EMPTY] + options
-                previous = ss.get(prefix + "facet_" + col, [])
-                absent = [v for v in previous if isinstance(v, str) and v not in options]
-                options += absent
-                with slot:
-                    selected_categories[col] = ex_multiselect(col, options, prefix + "facet_" + col, placeholder="Semua " + col.lower())
-                    if absent:
-                        st.caption("Pilihan belum ada pada data ini: " + ", ".join(absent[:5]) + ". Filter tetap diterapkan.")
-        st.caption("Pilihan kosong berarti semua kategori. Untuk kolom dengan lebih dari 2.000 nilai unik, gunakan pencarian di atas.")
-        rules = []
-        if numeric:
-            count = st.number_input("Jumlah kondisi angka", min_value=0, max_value=3, step=1, key=prefix + "number_count", help="Semua kondisi digabungkan dengan DAN. Kosong berbeda dari angka nol.")
-            for slot in range(count):
-                a, b, c, d = st.columns([1.2, 1.2, 1, 1])
-                with a:
-                    col = ex_select(f"Kolom angka {slot + 1}", numeric, prefix + f"n{slot}_column")
-                with b:
-                    operator = ex_select(f"Kondisi {slot + 1}", ["Sama dengan", "Tidak sama dengan", "Lebih dari", "Minimal", "Kurang dari", "Maksimal", "Di antara", "Kosong", "Terisi"], prefix + f"n{slot}_operator")
-                with c:
-                    low = st.number_input(f"Nilai {slot + 1}" + (" (rasio)" if col in EX_RATIOS else ""), key=prefix + f"n{slot}_value", format="%.4f", disabled=operator in {"Kosong", "Terisi"})
-                with d:
-                    high = st.number_input(f"Sampai {slot + 1}", key=prefix + f"n{slot}_upper", format="%.4f", disabled=operator != "Di antara")
-                rules.append({"column": col, "operator": operator, "value": low, "upper": high})
-            if any(rule["column"] in EX_RATIOS for rule in rules):
-                st.caption("Filter rasio memakai nilai asli: 0,5 = 50%; 1 = 100%.")
-        date_rule = None
-        date_filter_incomplete = False
-        if dates:
-            a, b = st.columns(2)
-            with a:
-                date_col = ex_select("Kolom tanggal", [EX_NONE] + dates, prefix + "date_column")
-            if date_col != EX_NONE:
-                valid_dates = frame[date_col].dropna()
-                if len(valid_dates):
-                    earliest, latest = valid_dates.min().date(), valid_dates.max().date()
-                    key = prefix + "date_range"
-                    if key not in ss or not isinstance(ss[key], (tuple, list)):
-                        ss[key] = (earliest, latest)
-                    with b:
-                        date_range = st.date_input("Rentang tanggal (inklusif)", key=key, format="DD/MM/YYYY")
-                    if len(date_range) == 2:
-                        date_rule = {"column": date_col, "start": date_range[0], "end": date_range[1]}
-                    else:
-                        date_filter_incomplete = True
-                        st.warning("Lengkapi tanggal akhir. Hasil dan unduhan belum ditampilkan sampai rentang tanggal lengkap.")
-                else:
-                    date_filter_incomplete = True
-                    st.warning("Kolom tanggal belum memiliki tanggal valid. Nonaktifkan filter tanggal atau perbaiki data sumber.")
-    if date_filter_incomplete:
-        live[table] = ex_snapshot(table, frame)
-        return
-    try:
-        filtered = ex_filter_frame(frame, query, selected_categories, rules, date_rule)
-    except ValueError as error:
-        st.error(str(error))
-        return
-    with st.expander("Kolom, urutan, dan ringkasan angka", expanded=False):
-        columns = ex_multiselect("Kolom tampil, sesuai urutan pilihan", list(frame.columns), prefix + "columns")
-        a, b = st.columns(2)
-        with a:
-            sort = ex_multiselect("Urutkan berjenjang", list(frame.columns), prefix + "sort", help="Kolom pertama menjadi urutan utama; kolom berikutnya memecah nilai yang sama.")
-        with b:
-            descending = ex_multiselect("Kolom yang diurutkan menurun", sort, prefix + "descending", help="Kolom lain diurutkan menaik.")
-        a, b, c = st.columns(3)
-        with a:
-            page_size = ex_select("Baris per halaman", [25, 50, 100, 250, 500], prefix + "page_size", 50)
-        with b:
-            metric = ex_select("Angka ringkasan", numeric, prefix + "metric") if numeric else None
-        aggs = [a for a in EX_AGGREGATIONS if a != "Total" or metric not in EX_NON_ADDITIVE]
-        with c:
-            metric_agg = ex_select("Perhitungan ringkasan", aggs, prefix + "metric_agg") if numeric else "Jumlah baris"
-    ordered = ex_sort_frame(filtered, sort, descending)
-    a, b, c = st.columns([1, 1, 1.5])
-    a.metric("Baris hasil filter", angka_id(len(filtered), 0))
-    b.metric("Dari seluruh baris", angka_id(len(frame), 0))
-    metric_value = ex_aggregate(filtered, metric, metric_agg)
-    metric_text = "—" if metric_value is None or pd.isna(metric_value) else (angka_id(float(metric_value) * 100, 2) + "%" if metric in EX_RATIOS and metric_agg not in {"Jumlah baris", "Jumlah unik"} else angka_id(float(metric_value), 2 if metric_agg not in {"Jumlah baris", "Jumlah unik"} else 0))
-    c.metric(f"{metric_agg}" + (f" · {metric}" if metric and metric_agg != "Jumlah baris" else ""), metric_text)
-    table_tab, pivot_tab, chart_tab = st.tabs(["Tabel", "Pivot", "Grafik"])
-    with table_tab:
-        if not columns:
-            st.info("Pilih setidaknya satu kolom di pengaturan tampilan.")
-        elif ordered.empty:
-            st.info("Tidak ada baris yang sesuai. Kosongkan pencarian atau longgarkan filter.")
-        else:
-            visible = ordered[columns]
-            page = ex_pagination(visible, prefix, page_size)
-            render_table(page, key=prefix + "grid", height=min(600, 42 + 35 * max(1, len(page))))
-            st.caption("Klik judul kolom untuk pengurutan cepat pada halaman ini. Gunakan Urutkan berjenjang agar urutan semua halaman dan unduhan ikut berubah.")
-            ex_export_controls(visible, table, "filter", revision, ex_snapshot(table, frame), cutoff)
-    with pivot_tab:
-        ex_render_pivot(filtered, table, prefix, revision, cutoff)
-    with chart_tab:
-        ex_render_chart(filtered, prefix)
-    live[table] = ex_snapshot(table, frame)
-
-
-# Screens. All business calculation is triggered only on load or explicit correction.
-PAGES = ["Ringkasan", "Jelajah Data", "Koreksi Data", "Kualitas Data", "Ekspor Laporan"]
-
-
-def render_sidebar(ready):
-    with st.sidebar:
-        st.markdown(
-            '<div class="brand"><div class="brand-icon">B</div><div>'
-            '<div class="brand-title">BIMA</div>'
-            '<div class="brand-sub">Inventory workspace</div></div></div>',
-            unsafe_allow_html=True,
+    colors = ["#107e77", "#477ed2", "#695cc0", "#e39a39", "#8296a7", "#ac5784"]
+    stops = []
+    labels = []
+    start = 0
+    for i, (name, v) in enumerate(s.items()):
+        color = colors[i % len(colors)]
+        pct = 100 * v / s.sum()
+        stops.append(f"{color} {start}% {start + pct}%")
+        start += pct
+        labels.append(
+            f'<div class="share" title="{rupiah(v)}"><span><i class="dot3" style="--clr:{color}"></i>{escape(str(name))}<small>{singkat(v)}</small></span><b>{angka_id(pct, 1)}%</b></div>'
         )
-        st.caption("Monitoring persediaan")
-        if ready:
-            ss = st.session_state
-            css = "status-chip demo" if ss.get("sim") else "status-chip"
-            status = "DATA SIMULASI" if ss.get("sim") else "DATA UNGGAHAN"
-            st.markdown(f'<span class="{css}">{status}</span>', unsafe_allow_html=True)
-            st.markdown("**" + periode(ss.cut) + "**")
-            st.markdown('<div class="side-section">RUANG KERJA</div>', unsafe_allow_html=True)
-            nav = st.radio("Navigasi", PAGES, key="app_nav", label_visibility="collapsed")
-            st.divider()
-            st.caption(f"{len(ss.hasil)} tabel hasil · {sum(len(v) for v in ss.data.values()):,} baris sumber")
-            with st.expander("Ganti data / periode", icon=":material/swap_horiz:"):
-                new_cut = st.date_input(
-                    "Tanggal posisi stok", value=ss.cut, format="DD/MM/YYYY", key="replace_cut",
-                    help="Pastikan MB5B dan saldo awal sesuai dengan periode yang dipilih.",
-                )
-                files = st.file_uploader(
-                    "Workbook pengganti", type=["xlsx"], accept_multiple_files=True,
-                    key="replace_files",
-                )
-                if st.button("Proses workbook baru", disabled=not files, key="replace_run"):
-                    try:
-                        process_upload(files, new_cut)
-                    except (ValueError, KeyError, OSError, RuntimeError) as exc:
-                        st.error(f"Data pengganti belum dapat diproses: {exc}")
-                st.caption("Hasil saat ini tetap tersedia jika pembacaan workbook baru gagal.")
-                if st.button("Hitung ulang periode", key="replace_period"):
-                    try:
-                        result = hitung(ss.data, new_cut)
-                        commit_dataset(
-                            ss.data, result, new_cut, ss.get("sim", False),
-                            ss.filenames, action="Ganti periode",
-                        )
-                        st.rerun()
-                    except (ValueError, KeyError, RuntimeError) as exc:
-                        st.error(f"Periode belum dapat diproses: {exc}")
-            with st.expander("Berkas yang digunakan", icon=":material/folder_open:"):
-                for filename in ss.get("filenames", []):
-                    st.text(filename)
-                st.caption("Diproses " + ss.get("loaded_at", "") + " WIB")
-            st.caption("Perubahan disimpan selama sesi ini. Unduh salinan sumber untuk melanjutkan nanti.")
-        else:
-            nav = "Mulai"
-            st.markdown('<div class="side-section">MULAI DALAM 3 LANGKAH</div>', unsafe_allow_html=True)
-            for index, title, text in [
-                ("1", "Siapkan sumber", "Unggah workbook atau coba simulasi."),
-                ("2", "Atur analisis", "Pilih kolom, filter, pivot, dan grafik."),
-                ("3", "Simpan hasil", "Unduh tabel pilihan atau seluruh laporan."),
-            ]:
-                st.markdown(
-                    f'<div class="instruction"><span class="stepno">{index}</span>'
-                    f'<div><b>{title}</b><p>{text}</p></div></div>', unsafe_allow_html=True,
-                )
-            st.divider()
-            st.caption("Sumber wajib: MB5B dan MB51. Sumber pendukung melengkapi umur, target, dan rekonsiliasi.")
-        st.markdown(f'<div class="footnote">PT BIMA · Persediaan {APP_VERSION}</div>', unsafe_allow_html=True)
-    return nav
-
-
-def render_landing():
-    st.markdown(
-        '<div class="hero"><div class="eyebrow">LOGISTIK / PERSEDIAAN</div>'
-        '<div class="hero-title">Dari data persediaan,<br>menjadi keputusan yang jelas.</div>'
-        '<div class="hero-description">Lihat posisi stok dan penyerapan, temukan material '
-        'yang perlu ditindaklanjuti, lalu susun analisis sesuai kebutuhan Anda.</div>'
-        '<div class="hero-tags"><span>Filter fleksibel</span><span>Pivot interaktif</span>'
-        '<span>Koreksi & hitung ulang</span><span>Ekspor Excel</span></div></div>',
-        unsafe_allow_html=True,
+    unit, scale = (
+        ("miliar", 1e9)
+        if s.sum() >= 1e9
+        else ("juta", 1e6)
+        if s.sum() >= 1e6
+        else ("", 1)
     )
-    left, right = st.columns([1.5, 1], gap="large")
-    with left.container(border=True):
-        st.subheader("Mulai dari workbook Anda")
-        st.caption("Pilih satu file template atau beberapa workbook asli sekaligus.")
-        today = dt.datetime.now(ZoneInfo("Asia/Jakarta")).date()
-        default_cut = today.replace(day=1) - dt.timedelta(days=1)
-        cut = st.date_input(
-            "Tanggal posisi stok", default_cut, format="DD/MM/YYYY", key="upload_cut",
-            help="Posisi MB5B harus sesuai tanggal ini. Mutasi dihitung dari awal tahun hingga tanggal tersebut.",
-        )
-        files = st.file_uploader(
-            "File sumber Excel", type=["xlsx"], accept_multiple_files=True, key="upload_files",
-        )
-        st.caption(
-            "Nama sheet Input_MB5B maupun Input MB5B dikenali. "
-            "Template terisi menjadi pengganti sumber asli yang sama."
-        )
-        if st.button(
-            "Proses & buka dashboard", type="primary", width="stretch",
-            disabled=not files, icon=":material/analytics:", key="upload_run",
-        ):
-            try:
-                process_upload(files, cut)
-            except Exception as exc:
-                st.error(f"Workbook belum dapat diproses. {exc}")
-                st.caption("Periksa nama sheet, kolom wajib, format angka, dan tanggal posisi stok.")
-    with right.container(border=True):
-        st.subheader("Jelajahi contoh terlebih dahulu")
-        st.write("Coba semua fitur menggunakan data fiktif empat area dan delapan site.")
-        st.caption("Periode simulasi: 30 November 2026. Data ini tidak menggambarkan persediaan PT BIMA.")
-        if st.button(
-            "Buka simulasi interaktif", width="stretch", type="secondary",
-            icon=":material/arrow_forward:", key="load_demo",
-        ):
-            try:
-                process_upload([], dt.date(2026, 11, 30), simulation=True)
-            except Exception as exc:
-                st.error(f"Simulasi belum dapat dibuka: {exc}")
-        st.divider()
-        st.markdown("**Template siap isi**")
-        st.download_button(
-            "Template kosong", template_bytes("empty"), "Template_Input_Persediaan.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            width="stretch", icon=":material/download:", key="empty_template",
-        )
-        st.download_button(
-            "Contoh pengisian", template_bytes("demo"), "Contoh_Persediaan_Fiktif.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            width="stretch", icon=":material/download:", key="demo_template",
-        )
-    with st.expander("Panduan sumber dan kolom yang dikenali"):
-        st.write(
-            "Untuk susunan workbook yang berbeda, pindahkan data ke sheet Input_ pada template. "
-            "Kode material, plant, PO, dan dokumen sebaiknya disimpan sebagai teks agar angka nol di depan tetap utuh."
-        )
-        guide = pd.DataFrame([
-            {"Sumber": key, "Keterangan": SOURCE_LABELS[key], "Sheet asli": value[0],
-             "Sheet template": "Input_" + key, "Kolom template": value[3],
-             "Wajib": "Ya" if key in {"MB5B", "MB51"} else "Pendukung"}
-            for key, value in S.items()
-        ])
-        render_table(guide, key="landing_sources", height=600)
+    html(
+        f'<div class="ringbox"><div class="ring" style="background:conic-gradient({",".join(stops)})" title="{rupiah(s.sum())}"><div class="hole">Total<b>{angka_id(s.sum() / scale)}</b>Rp {unit}</div></div><div class="shares">{"".join(labels)}</div></div>'
+    )
 
 
-def dashboard_filters(results):
-    scope_rows = pd.concat(
-        [results[name][["Area", "Site"]] for name in ["Inventory", "Mutasi site", "Kinerja site"]],
-        ignore_index=True,
-    ).drop_duplicates()
-    available_areas = sorted(scope_rows.Area.dropna().astype(str).unique().tolist())
-    if "dash_areas" in st.session_state:
-        st.session_state.dash_areas = [
-            item for item in st.session_state.dash_areas if item in available_areas
-        ]
-    with st.container(border=True):
-        col1, col2, col3 = st.columns([1, 1.4, 1])
-        with col1:
-            areas = st.multiselect(
-                "Area", available_areas, key="dash_areas", placeholder="Semua area",
-                format_func=lambda value: value or "(Belum terpetakan)",
-            )
-        area_inventory = scoped(scope_rows, areas)
-        available_sites = sorted(area_inventory.Site.dropna().astype(str).unique().tolist())
-        if "dash_sites" in st.session_state:
-            st.session_state.dash_sites = [
-                item for item in st.session_state.dash_sites if item in available_sites
-            ]
-        with col2:
-            sites = st.multiselect(
-                "Site", available_sites, key="dash_sites", placeholder="Semua site",
-                format_func=lambda value: value or "(Belum terpetakan)",
-            )
-        with col3:
-            scale_label = st.selectbox(
-                "Satuan grafik", ["Juta rupiah", "Miliar rupiah", "Rupiah"], key="dash_scale",
-            )
-        st.caption("Filter ini berlaku pada seluruh KPI, grafik, dan rincian di Ringkasan.")
-    factor = {"Juta rupiah": 1e6, "Miliar rupiah": 1e9, "Rupiah": 1}[scale_label]
-    return areas, sites, scale_label, factor
-
-
-def render_overview(results, cut):
-    areas, sites, scale_label, factor = dashboard_filters(results)
-    inv = scoped(results["Inventory"], areas, sites)
-    age = scoped(results["Detail umur"], areas, sites)
-    age = age[age.Sisa > 0]
-    performance = scoped(results["Kinerja site"], areas, sites)
-    monthly = scope_monthly(results, cut, areas, sites)
-    old_value = age.loc[age.Umur.eq(">1 tahun"), "Jumlah"].sum()
-    age_value = age.Jumlah.sum()
-    old_ratio = old_value / age_value if age_value else 0
-    target = performance.Target.sum()
-    actual = performance.Realisasi.sum()
-    np_value = age.loc[age.Pengadaan.eq(NP), "Jumlah"].sum()
-    kpi_cards([
-        ("Nilai persediaan", inv.Nilai.sum(),
-         f"{inv.Material.nunique()} material · {inv.Plant.nunique()} plant · sumber MB5B"),
-        ("Stok di atas 1 tahun", old_value,
-         f"{angka_id(old_ratio * 100, 1)}% dari nilai hasil umur"),
-        ("Penyerapan stok lama", actual,
-         f"{angka_id(actual / target * 100, 1)}% dari target site terpilih" if target
-         else "Target site belum tersedia"),
-        ("Nonpenyelenggara", np_value, "Sisa stok dari klasifikasi sumber"),
-    ])
-    delta = monthly.Akhir.iloc[-1] - inv.Nilai.sum()
-    age_delta = age_value - inv.Nilai.sum()
-    if abs(delta) > 1 or abs(age_delta) > 1:
+def pivot(inv, cut):
+    d = inv[["Gudang", "Area", "Kategori", "Nilai"]].copy()
+    missing = "Belum dipetakan"
+    for col in ["Gudang", "Area", "Kategori"]:
+        d[col] = d[col].fillna("").str.strip().replace("", missing)
+    for box, col in zip(st.columns(3), ["Area", "Gudang", "Kategori"]):
+        sel = box.multiselect(
+            col,
+            sorted(d[col].unique()),
+            placeholder="Semua " + col.lower(),
+            key="pivot_" + col,
+        )
+        if sel:
+            d = d[d[col].isin(sel)]
+    if d.empty:
+        st.info("Tidak ada persediaan yang sesuai. Hapus salah satu filter.")
+        return
+    if (d == missing).any().any():
         st.warning(
-            f"Perlu rekonsiliasi pada cakupan terpilih: selisih mutasi–MB5B {rupiah(delta)}; "
-            f"selisih umur–MB5B {rupiah(age_delta)}. Buka Kualitas Data untuk rincian."
+            "Ada baris tanpa pemetaan. Nilainya tetap masuk dalam total. Periksa Plant dan Master Material."
         )
-    if inv.empty:
-        st.info("MB5B tidak memuat persediaan pada cakupan ini. Mutasi dan target yang tersedia tetap ditampilkan.")
-    left, right = st.columns([1.55, 1], gap="medium")
-    with left.container(border=True):
-        title_col, select_col = st.columns([1.1, 1])
-        title_col.subheader("Pergerakan persediaan")
-        with select_col:
-            mode = st.selectbox(
-                "Tampilan mutasi", ["Saldo akhir", "Masuk & keluar"],
-                label_visibility="collapsed", key="dash_trend_mode",
-            )
-        st.caption(f"Januari–{BULAN[cut.month - 1]} {cut.year} · {scale_label.lower()}")
-        plot = monthly.copy()
-        plot["Periode"] = pd.to_datetime({
-            "year": [cut.year] * len(plot), "month": plot.Bulan.astype(int), "day": 1,
-        })
-        plot["NamaBulan"] = plot.Bulan.map(lambda value: BULAN[int(value) - 1])
-        if mode == "Saldo akhir":
-            plot["Saldo"] = plot.Akhir / factor
-            plot["NilaiRupiah"] = plot.Akhir.map(rupiah)
-            base = alt.Chart(plot).encode(
-                x=alt.X("Periode:T", title=None, axis=alt.Axis(format="%b", labelAngle=0)),
-                y=alt.Y("Saldo:Q", title=None, scale=alt.Scale(zero=False)),
-                tooltip=[alt.Tooltip("NamaBulan:N", title="Bulan"),
-                         alt.Tooltip("NilaiRupiah:N", title="Saldo akhir")],
-            )
-            chart = (
-                base.mark_area(color="#27b69c", opacity=.10)
-                + base.mark_line(color="#087f75", strokeWidth=3, point=alt.OverlayMarkDef(size=50))
-            )
-        else:
-            flow = plot.melt(
-                id_vars=["Periode", "NamaBulan"], value_vars=["Masuk", "Keluar"],
-                var_name="Arus", value_name="Rupiah",
-            )
-            flow["Nilai"] = flow.Rupiah / factor
-            chart = alt.Chart(flow).mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
-                x=alt.X("Periode:T", title=None, axis=alt.Axis(format="%b")),
-                xOffset="Arus:N", y=alt.Y("Nilai:Q", title=None),
-                color=alt.Color("Arus:N", scale=alt.Scale(
-                    domain=["Masuk", "Keluar"], range=["#087f75", "#dca552"]),
-                    legend=alt.Legend(orient="bottom", title=None)),
-                tooltip=["NamaBulan:N", "Arus:N", alt.Tooltip("Rupiah:Q", format=",.0f")],
-            )
-        st.altair_chart(chart.properties(height=260), width="stretch")
-        last = monthly.iloc[-1]
-        st.caption(
-            f"Bulan ini · Masuk {singkat(last.Masuk)}  /  Keluar {singkat(last.Keluar)}"
-        )
-    with right.container(border=True):
-        st.subheader("Umur persediaan")
-        st.caption("Distribusi nilai sisa stok · " + scale_label.lower())
-        age_groups = age.groupby("Umur", dropna=False).Jumlah.sum().reset_index()
-        age_groups["Nilai"] = age_groups.Jumlah / factor
-        age_groups["NilaiRupiah"] = age_groups.Jumlah.map(rupiah)
-        chart = alt.Chart(age_groups).mark_bar(
-            cornerRadiusEnd=5, height=22,
-        ).encode(
-            y=alt.Y("Umur:N", sort=UMUR + ["Belum diketahui"], title=None),
-            x=alt.X("Nilai:Q", title=None),
-            color=alt.Color("Umur:N", scale=alt.Scale(
-                domain=UMUR + ["Belum diketahui"],
-                range=["#087f75", "#3da69c", "#6d91b1", "#a1afc5", "#d49a42", "#a9b4be"],
-            ), legend=None),
-            tooltip=["Umur:N", alt.Tooltip("NilaiRupiah:N", title="Nilai")],
-        )
-        st.altair_chart(chart.properties(height=260), width="stretch")
-        unknown = age.loc[age.Umur.eq("Belum diketahui"), "Jumlah"].sum()
-        st.caption(
-            f"Umur belum diketahui: {singkat(unknown)}" if unknown else
-            "Kelompok umur mengikuti tanggal beli dan aturan FIFO pada sumber."
-        )
-    left, right = st.columns([1.05, 1.5], gap="medium")
-    with left.container(border=True):
-        title_col, select_col = st.columns([1.15, 1])
-        title_col.subheader("Komposisi nilai stok")
-        with select_col:
-            dimension = st.selectbox(
-                "Kelompok komposisi", ["Area", "Site", "Kategori", "Jenis"],
-                key="dash_composition", label_visibility="collapsed",
-            )
-        ranking = inv.groupby(dimension, dropna=False).Nilai.sum().nlargest(10).reset_index()
-        ranking["NilaiRp"] = ranking.Nilai.map(rupiah)
-        ranking["Nilai"] = ranking.Nilai / factor
-        chart = alt.Chart(ranking).mark_bar(
-            color="#537d9e", cornerRadiusEnd=4, height=22,
-        ).encode(
-            y=alt.Y(f"{dimension}:N", title=None, sort="-x",
-                    axis=alt.Axis(labelLimit=175)),
-            x=alt.X("Nilai:Q", title=None),
-            tooltip=[dimension, alt.Tooltip("NilaiRp:N", title="Nilai")],
-        )
-        st.altair_chart(chart.properties(height=240), width="stretch")
-        st.caption("Maksimal 10 kelompok terbesar · " + scale_label.lower())
-    with right.container(border=True):
-        st.subheader("Capaian penyerapan per site")
-        st.caption("Realisasi kumulatif stok lama terhadap target site pada bulan terpilih.")
-        perf = performance[["Area", "Site", "Realisasi", "Target", "Capaian"]].copy()
-        perf = perf.sort_values("Capaian", ascending=True, na_position="last")
-        render_table(perf.head(10), key="dash_performance", height=300)
-        if len(perf) > 10:
-            st.caption(f"10 dari {len(perf)} site. Seluruh baris tersedia di Jelajah Data → Penyerapan.")
-    with st.container(border=True):
-        title, action = st.columns([3, 1])
-        title.subheader("Material lama untuk ditinjau")
-        with action:
-            st.button("Jelajahi rincian", on_click=go_explorer, width="stretch",
-                      icon=":material/table_view:", key="overview_explore")
-        st.caption("10 material dengan nilai sisa terbesar dan umur di atas 1 tahun pada cakupan terpilih.")
-        aged = age[age.Hari > 365]
-        review = (
-            aged.groupby(["Area", "Site", "Material", "Nama", "Unit"], dropna=False)[["Sisa", "Jumlah"]]
-            .sum().reset_index().sort_values("Jumlah", ascending=False).head(10)
-        )
-        if review.empty:
-            st.success("Tidak ada sisa stok berumur di atas 1 tahun pada cakupan ini.")
-        else:
-            render_table(review, key="dash_priority", height=350, pinned=["Material"])
-    with st.expander("Cara membaca ringkasan dan cakupan angka"):
-        st.markdown(
-            "**Nilai persediaan** berasal dari MB5B. **Umur** berasal dari hasil FIFO "
-            "dan dapat berbeda bila riwayat atau harga belum lengkap. **Penyerapan** menggunakan "
-            "Kinerja site; target area pada workbook dapat berbeda dari jumlah target site. "
-            "Sumber perhitungan tidak berubah saat filter tampilan digunakan."
-        )
-        st.markdown(
-            "Tanggal posisi stok membatasi transaksi hingga tanggal tersebut. "
-            "Pada tanggal yang belum akhir bulan, hasil merupakan posisi berjalan."
-        )
-
-
-def prepare_editor(frame, source):
-    editable = frame.copy()
-    configs = {}
-    required = (
-        {"Material", "Plant", "Qty", "Nilai", "Jenis"}
-        | ({"Posting", "Quantity", "Gerak"} if source in {"MB51", "Riwayat"} else set())
-    ) if source in {"MB5B", "MB51", "Riwayat"} else set()
-    for col in editable:
-        numeric = col in {"Qty", "Nilai", "Quantity", "Saldo", "Tahun"} or bool(re.fullmatch(r"[MWH]\d+", col))
-        if numeric:
-            editable[col] = pd.to_numeric(editable[col].replace("", np.nan), errors="coerce").astype(float)
-            configs[col] = st.column_config.NumberColumn(
-                col, required=col in required, format="localized",
-                help="Masukkan angka tanpa awalan Rp. Sel kosong pada data pendukung dihitung sebagai nol.",
-            )
-        elif col in {"Posting", "Tanggal"}:
-            editable[col] = tanggal(editable[col]).dt.date
-            configs[col] = st.column_config.DateColumn(
-                col, format="DD/MM/YYYY", required=col in required,
-            )
-        elif col == "Jenis" and source in {"MB5B", "MB51", "Riwayat"}:
-            editable[col] = editable[col].fillna("").astype(str).str.upper()
-            configs[col] = st.column_config.SelectboxColumn(
-                col, options=["INV", "KON"], required=True,
-            )
-        else:
-            editable[col] = editable[col].fillna("").astype(str)
-            configs[col] = st.column_config.TextColumn(
-                col, required=col in required, pinned=col in {"Material", "Plant"},
-            )
-    return editable, configs
-
-
-def render_corrections(cut):
-    ss = st.session_state
-    st.info(
-        "Edit sel atau tempel beberapa sel dari Excel, lalu pilih Terapkan & hitung ulang. "
-        "Hasil laporan diperbarui hanya setelah seluruh data lolos pemeriksaan.",
-        icon=":material/edit_note:",
-    )
-    source_col, size_col = st.columns([3, 1])
-    with source_col:
-        source = st.selectbox(
-            "Sumber yang akan dikoreksi", list(S), format_func=lambda value: SOURCE_LABELS[value],
-            key="edit_source",
-        )
-    with size_col:
-        page_size = st.selectbox("Baris per halaman", [50, 100, 250, 500], index=1, key="edit_size")
-    original = ss.data[source]
-    pages = max(1, math.ceil(len(original) / page_size))
-    page_key = f"edit_page_{source}_{page_size}"
-    if ss.get(page_key, 1) > pages:
-        ss[page_key] = pages
-    one, two = st.columns([1, 4])
-    with one:
-        page = st.number_input("Halaman sumber", min_value=1, max_value=pages, step=1, key=page_key)
-    start = (page - 1) * page_size
-    end = min(start + page_size, len(original))
-    with two:
-        st.caption(
-            f"Input_{source} · {angka_id(len(original), 0)} baris total · "
-            f"baris {start + 1 if len(original) else 0}–{end}. "
-            "Penambahan atau penghapusan hanya memengaruhi halaman ini."
-        )
-    editable, configs = prepare_editor(original.iloc[start:end], source)
-    editable.index = pd.RangeIndex(start + 1, start + 1 + len(editable))
-    with st.form(f"correction_form_{source}_{page}_{ss.revision}_{page_size}"):
-        changed = st.data_editor(
-            editable, column_config=configs, num_rows="dynamic", width="stretch",
-            height=470, key=f"edit_grid_{source}_{page}_{ss.revision}_{page_size}",
-        )
-        note = st.text_input("Catatan perubahan (opsional)", max_chars=250,
-                             placeholder="Contoh: koreksi tanggal posting sesuai dokumen sumber.")
-        apply = st.form_submit_button("Terapkan & hitung ulang", type="primary")
-    if apply:
-        try:
-            new_data = dict(ss.data)
-            new_data[source] = pd.concat(
-                [original.iloc[:start], changed, original.iloc[end:]], ignore_index=True,
-            )
-            with st.spinner("Memeriksa perubahan dan memperbarui hasil…"):
-                result = hitung(new_data, cut)
-            ss.undo = {"data": ss.data, "hasil": ss.hasil, "source": source}
-            ss.data, ss.hasil = new_data, result
-            ss.revision += 1
-            ss.audit.append({
-                "Waktu": dt.datetime.now(ZoneInfo("Asia/Jakarta")).isoformat(timespec="seconds"),
-                "Tindakan": "Koreksi sumber", "Sumber": source, "Baris": len(new_data[source]),
-                "Catatan": note.strip(),
-            })
-            ss.flash = f"Perubahan {source} diterapkan dan seluruh laporan telah dihitung ulang."
-            st.rerun()
-        except Exception as exc:
-            st.error(f"Perubahan belum diterapkan: {exc}")
-            st.caption("Hasil terakhir yang berhasil diproses masih digunakan.")
-    a, b = st.columns([1.2, 2])
-    with a:
-        if st.button(
-            "Urungkan perubahan terakhir", disabled="undo" not in ss,
-            icon=":material/undo:", key="edit_undo",
-        ):
-            previous = ss.pop("undo")
-            ss.data, ss.hasil = previous["data"], previous["hasil"]
-            ss.revision += 1
-            ss.audit.append({
-                "Waktu": dt.datetime.now(ZoneInfo("Asia/Jakarta")).isoformat(timespec="seconds"),
-                "Tindakan": "Urungkan koreksi", "Sumber": previous["source"],
-                "Baris": len(ss.data[previous["source"]]),
-            })
-            ss.flash = "Perubahan terakhir berhasil diurungkan."
-            st.rerun()
-    with b:
-        st.caption(
-            "Hanya perubahan terakhir yang dapat diurungkan. Untuk menyimpan pekerjaan setelah "
-            "sesi ditutup, unduh semua sumber melalui Ekspor Laporan."
-        )
-    with st.expander("Riwayat perubahan sesi"):
-        render_table(pd.DataFrame(ss.audit), key="edit_audit", height=350)
-
-
-def render_quality(results):
-    inv = results["Inventory"].Nilai.sum()
-    balance = results["Mutasi bulanan"].Akhir.iloc[-1]
-    age = results["Umur"].Jumlah.sum()
-    findings = results["Kontrol"]
-    left, middle, right = st.columns(3)
-    left.metric("Selisih mutasi–MB5B", singkat(balance - inv), help="Idealnya nol.")
-    middle.metric("Selisih umur–MB5B", singkat(age - inv), help="Idealnya nol.")
-    right.metric("Kunci stok berbeda", angka_id(len(results["Selisih stok"]), 0))
-    st.caption("Pemeriksaan menggunakan seluruh data laporan. Filter pada Ringkasan atau Jelajah Data tidak diterapkan.")
-    if findings.empty:
-        st.success("Pemeriksaan yang tersedia tidak menemukan selisih atau kekurangan sumber.")
-    else:
-        st.warning(f"Ada {len(findings)} jenis catatan yang perlu ditinjau sebelum laporan digunakan.")
-        render_table(findings, key="quality_findings", height=450)
-    status = pd.DataFrame([
-        {"Sumber": key, "Keterangan": SOURCE_LABELS[key], "Baris": len(frame),
-         "Status": "Terisi" if len(frame) else "Kosong",
-         "Kebutuhan": "Wajib" if key in {"MB5B", "MB51"} else "Pendukung"}
-        for key, frame in st.session_state.data.items()
-    ])
-    tabs = st.tabs(["Kelengkapan sumber", "Selisih per material", "Rekonsiliasi per site", "Catatan rumus"])
-    with tabs[0]:
-        render_table(status, key="quality_sources", height=640)
-        st.caption(
-            "Sumber pendukung yang kosong dapat membatasi kualitas analisis umur, kategori, target, atau tren. "
-            "Tidak semua sumber pendukung diwajibkan oleh mesin hitung."
-        )
-    with tabs[1]:
-        rows = results["Selisih stok"]
-        if rows.empty:
-            st.success("Kuantitas dan nilai sisa stok sesuai MB5B pada setiap material/plant/jenis.")
-        else:
-            render_table(rows.head(500), key="quality_stock_diff", height=500)
-            st.caption(f"Pratinjau {min(500, len(rows))} dari {len(rows)} baris. Semua baris tersedia di Jelajah Data.")
-            st.download_button("Unduh seluruh selisih CSV", safe_csv_bytes(rows), "Selisih_Stok.csv", mime="text/csv")
-    with tabs[2]:
-        cols = ["Area", "Site", "Saldo", "Masuk", "Keluar", "Akhir", "MB5B", "Selisih"]
-        rows = results["Mutasi site"][cols].sort_values(
-            "Selisih", key=lambda values: values.abs(), ascending=False,
-        )
-        render_table(rows.head(500), key="quality_site_diff", height=500)
-        if len(rows) > 500:
-            st.caption(f"500 dari {len(rows)} site. Seluruhnya tersedia di Jelajah Data.")
-    with tabs[3]:
-        st.markdown(
-            "- **Saldo akhir:** saldo awal + masuk − keluar.\n"
-            "- **Sisa umur:** FIFO pada kode sumber, dinilai memakai harga MB5B.\n"
-            "- **Tanggal peralihan:** transaksi 2024 tetap menggunakan tanggal CENTRA.\n"
-            "- **Penyerapan:** tanda pada BulanIni dan Penyerapan mengikuti workbook asal.\n"
-            "- **Rencana:** tetap memakai H1–H30 sesuai template, termasuk bulan dengan 31 hari.\n"
-            "- **Target nol:** Capaian kosong; nilai Skor mengikuti rumus awal.\n"
-            "- **Jenis pengadaan:** klasifikasi mengikuti ME5A dan ZMM078 pada kode awal."
-        )
-        st.caption(
-            "Pemeriksaan ini tidak membuktikan kelengkapan transaksi di sistem asal. "
-            "Pastikan file MB5B dan MB51 menggambarkan posisi yang sama."
-        )
-
-
-def render_exports(results, cut):
-    ss = st.session_state
+    s = d.groupby("Area").Nilai.sum()
+    g = d.groupby("Gudang").Nilai.sum()
+    l, h = dua()
+    with l:
+        st.subheader("Komposisi per area")
+        komposisi(s)
+    with h:
+        st.subheader("Gudang dengan nilai tertinggi")
+        st.caption(f"Peringkat {min(5, len(g))} teratas dari {len(g)} gudang terpilih")
+        ranking(g, 5, "#477ed2")
+    tables = rekap_pivot(d)
+    a, b = st.columns([3, 1])
+    n = a.selectbox("Susunan tabel", list(tables))
+    mode = b.selectbox("Satuan", ["Rupiah", "Juta Rp", "Miliar Rp"])
     st.caption(
-        "Ekspor Laporan memuat tabel lengkap. Untuk hanya baris dan kolom pilihan, gunakan unduhan di Jelajah Data."
+        f"{len(g)} gudang · {d.Kategori.nunique()} kategori · Total {rupiah(d.Nilai.sum())}. Sel kosong menandakan tidak ada data."
     )
-    tab1, tab2, tab3 = st.tabs(["Laporan Excel", "Sumber untuk dilanjutkan", "Riwayat perubahan"])
-    with tab1:
-        presets = {
-            "Ringkasan manajemen": ["Mutasi bulanan", "Mutasi area", "Umur", "Kinerja area", "Non area", "Kontrol"],
-            "Stok & umur": ["Inventory", "Stok per lokasi", "Kategori", "Umur", "Umur site", "Selisih stok"],
-            "Semua tabel": list(results),
-            "Pilih sendiri": [],
-        }
-        with st.form("export_report_form"):
-            preset = st.selectbox("Paket laporan", list(presets), key="export_preset")
-            custom = st.multiselect(
-                "Tabel untuk pilihan sendiri", list(results), key="export_custom",
-                help="Digunakan saat paket Pilih sendiri dipilih.",
-            )
-            submitted = st.form_submit_button("Siapkan workbook", type="primary")
-        if submitted:
-            selected = custom if preset == "Pilih sendiri" else presets[preset]
-            if not selected:
-                st.warning("Pilih sedikitnya satu tabel.")
-                ss.pop("export_report_payload", None)
-            else:
-                try:
-                    with st.spinner("Menyusun workbook lengkap…"):
-                        payload = ekspor({name: results[name] for name in selected if name in results})
-                    ss.export_report_payload = (ss.revision, selected, payload)
-                except Exception as exc:
-                    ss.pop("export_report_payload", None)
-                    st.error(f"Workbook belum dapat disiapkan: {exc}")
-        prepared = ss.get("export_report_payload")
-        if prepared and prepared[0] == ss.revision:
-            st.success("Workbook siap: " + ", ".join(prepared[1]))
-            st.download_button(
-                "Unduh workbook yang disiapkan", prepared[2],
-                f"Persediaan_{cut.isoformat()}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                type="primary", icon=":material/download:", key="download_report",
-            )
-            st.caption("Jika pilihan paket diubah, klik Siapkan workbook kembali untuk memperbarui unduhan.")
-    with tab2:
-        st.markdown("**Simpan semua koreksi untuk sesi berikutnya**")
-        st.write(
-            "Salinan ini berisi seluruh sumber terbaru dalam sheet Input_. "
-            "Unggah kembali salinan tersebut dan gunakan tanggal posisi stok yang sama untuk melanjutkan."
-        )
-        if st.button("Siapkan salinan seluruh sumber", type="primary", key="export_sources_prepare"):
-            try:
-                with st.spinner("Menyiapkan salinan sumber…"):
-                    ss.export_source_payload = (ss.revision, ekspor(ss.data, template=True))
-            except Exception as exc:
-                ss.pop("export_source_payload", None)
-                st.error(f"Salinan belum dapat dibuat: {exc}")
-        prepared = ss.get("export_source_payload")
-        if prepared and prepared[0] == ss.revision:
-            st.download_button(
-                "Unduh sumber terbaru", prepared[1], f"Sumber_Persediaan_{cut.isoformat()}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key="download_sources", icon=":material/download:",
-            )
-        st.caption("Pengaturan filter/pivot disimpan terpisah sebagai berkas tampilan JSON di Jelajah Data.")
-    with tab3:
-        audit = pd.DataFrame(ss.audit)
-        render_table(audit, key="export_audit_table", height=350)
-        st.download_button(
-            "Unduh riwayat perubahan CSV", safe_csv_bytes(audit),
-            f"Riwayat_Koreksi_{cut.isoformat()}.csv", mime="text/csv",
-        )
-        st.caption("Riwayat hanya mencakup sesi ini; aplikasi belum menyimpan histori ke database.")
+    tampil(tables[n], n, {"Rupiah": 1, "Juta Rp": 1e6, "Miliar Rp": 1e9}[mode])
+    out = {}
+    for title, m in tables.items():
+        total = m.iloc[:, 1:].sum()
+        total[m.columns[0]] = "Grand Total"
+        out[title] = m.copy()
+        out[title].loc[len(m)] = total
+    st.download_button(
+        "Unduh 3 rekap Excel",
+        ekspor(out),
+        f"Pivot_Persediaan_{cut}.xlsx",
+        icon=":material/download:",
+    )
+    st.caption(
+        "Ketiga rekap mengikuti filter di atas dan menggunakan rupiah penuh. Sumber nilai dari MB5B, gudang dan area dari Plant, serta kategori dari Master Material."
+    )
 
 
 def main():
-    st.set_page_config(
-        page_title="BIMA | Persediaan", page_icon="📦", layout="wide",
-        initial_sidebar_state="expanded",
-    )
-    missing_packages = missing_excel_packages()
-    if missing_packages:
-        render_dependency_setup(missing_packages)
-        return
+    st.set_page_config(page_title="BIMA | Monitoring persediaan", layout="wide")
     gaya()
+    vis_style()
+    desain()
     ss = st.session_state
-    if ss.pop("reset_views_pending", False):
-        _reset_view_keys()
-    pending_nav = ss.pop("pending_nav", None)
-    if pending_nav:
-        ss.app_nav = pending_nav
+
+    def reset():
+        for k in ("hasil", "data", "unduh", "pilihan", "nav", "cut", "sim"):
+            ss.pop(k, None)
+        ss.versi = ss.get("versi", 0) + 1
+
     ready = "hasil" in ss
-    if ready and ss.get("app_nav") not in PAGES:
-        ss.app_nav = "Ringkasan"
-    nav = render_sidebar(ready)
-    st.markdown('<div class="crumb">PT BIMA &nbsp; / &nbsp; LOGISTIK &nbsp; / &nbsp; PERSEDIAAN</div>',
-                unsafe_allow_html=True)
     if not ready:
-        render_landing()
-        return
-    subtitles = {
-        "Ringkasan": "Posisi stok, umur material, dan capaian penyerapan dalam satu pandangan.",
-        "Jelajah Data": "Susun tampilan sesuai pertanyaan Anda: pilih kolom, filter, pivot, lalu ekspor.",
-        "Koreksi Data": "Perbaiki data sumber dan hitung ulang seluruh hasil dalam satu langkah.",
-        "Kualitas Data": "Tinjau kelengkapan sumber serta kecocokan saldo, mutasi, dan umur persediaan.",
-        "Ekspor Laporan": "Siapkan workbook pilihan dan simpan sumber yang telah dikoreksi.",
-    }
-    st.title(nav)
-    st.caption(subtitles[nav])
-    flash = ss.pop("flash", None)
-    if flash:
-        st.success(flash)
-    if ss.get("sim"):
-        st.caption("MODE SIMULASI · Seluruh site, material, vendor, dan angka pada contoh bersifat fiktif.")
-    if ss.cut.day != calendar.monthrange(ss.cut.year, ss.cut.month)[1]:
-        st.warning("Tanggal posisi stok belum akhir bulan. Hasil menunjukkan posisi berjalan sampai tanggal tersebut.")
-    missing = ss.hasil["Sumber"].query("Baris == 0").Input.tolist()
-    if missing and nav != "Kualitas Data":
-        st.warning("Sumber pendukung belum lengkap: " + ", ".join(missing) + ". Tinjau Kualitas Data.")
-    master_notes = ss.hasil["Kontrol"]
-    master_notes = master_notes[master_notes.Catatan.str.startswith("Master ", na=False)]
-    if not master_notes.empty and nav != "Kualitas Data":
-        st.warning(
-            "Ada referensi master yang berbeda untuk kode yang sama. "
-            "Pemetaan mengikuti baris pertama sesuai kode awal. "
-            "Rincian catatan tersedia di Kualitas Data."
+        html(
+            '<div class="mast"><strong>BIMA</strong><span>Manajemen persediaan</span><small>'
+            + ("Simulasi · " if ss.get("sim") else "")
+            + (periode(ss.cut) if ready else "Laporan bulanan")
+            + "</small></div>"
         )
+    if not ready:
+        html(
+            f'<div class="hero"><div><div class="eyebrow">PERSEDIAAN &nbsp; / &nbsp; PT BIMA</div><div class="judul">Monitoring persediaan</div><div class="teks">Pantau pergerakan stok, umur material, dan capaian penyerapan di setiap area.</div></div><img alt="" src="data:image/svg+xml;base64,{seni()}"></div>'
+        )
+        a, b = st.columns([1.48, 1], gap="medium")
+        with a.container(border=True, key="panel_inputs"):
+            st.subheader("Buat laporan")
+            cut = st.date_input(
+                "Tanggal posisi stok", dt.date(2026, 11, 30), format="DD/MM/YYYY"
+            )
+            files = st.file_uploader(
+                "File Excel", type=["xlsx"], accept_multiple_files=True
+            )
+            st.caption(
+                "Gunakan satu file input gabungan atau pilih kelima workbook asli sekaligus."
+            )
+            load = st.button(
+                "Proses laporan",
+                type="primary",
+                width="stretch",
+                disabled=not files,
+                icon=":material/analytics:",
+            )
+        with b.container(border=True, key="panel_demo"):
+            st.subheader("Coba dengan data contoh")
+            st.write(
+                "Lihat dashboard November 2026 dengan data fiktif sebelum mengunggah file perusahaan."
+            )
+            demo = st.button(
+                "Buka simulasi", icon=":material/play_circle:", width="stretch"
+            )
+            st.divider()
+            st.markdown("**Template dan panduan**")
+            if st.checkbox("Siapkan template Excel"):
+
+                @st.cache_data(show_spinner=False)
+                def template():
+                    return ekspor(kosong(), True), ekspor(contoh(), True)
+
+                t, u = template()
+                st.download_button("Template kosong", t, "Template_input.xlsx")
+                st.download_button("Contoh pengisian", u, "Simulasi_November.xlsx")
+            with st.expander("Lihat sumber dan kolom"):
+                for name, (sheet, _, _, cols) in S.items():
+                    st.markdown(f"**Input_{name}** · {sheet}")
+                    st.caption(cols)
+        st.caption(
+            "Simpan hasil sebelum menutup halaman. Gunakan server yang disetujui perusahaan untuk data internal."
+        )
+        if load or demo:
+            try:
+                with st.status("Membaca sumber data", expanded=True) as status:
+                    cut = dt.date(2026, 11, 30) if demo else cut
+                    data = contoh() if demo else baca(files, st.write)
+                    status.update(label="Menghitung saldo dan mencocokkan transaksi")
+                    result = hitung(data, cut)
+                    ss.update(data=data, hasil=result, cut=cut, sim=demo)
+                    status.update(
+                        label="Laporan siap", state="complete", expanded=False
+                    )
+                st.rerun()
+            except Exception as e:
+                st.error(f"Periksa periode dan format sumber. {e}")
+        return
+    r = ss.hasil
+    cut = ss.cut
+    last = r["Mutasi bulanan"].iloc[-1]
+    ops = {
+        "Ringkasan": ["Mutasi bulanan", "Dashboard", "Mingguan sumber", "Minimum"],
+        "Pivot Persediaan": [],
+        "Stok dan mutasi": [
+            "Mutasi site",
+            "Mutasi area",
+            "Kategori",
+            "Stok per lokasi",
+            "Inventory",
+            "Transaksi",
+        ],
+        "Umur": ["Umur", "Umur site", "Pengadaan", "Detail umur"],
+        "Penyerapan": ["Kinerja area", "Kinerja site", "Serap tahun"],
+        "Nonpenyelenggara": [
+            "Non area",
+            "Non site",
+            "Non umur",
+            "Non detail",
+            "Rencana",
+        ],
+        "Pemeriksaan": ["Kontrol", "Selisih stok", "Kontrol umur", "Sumber"],
+        "Edit data": [],
+        "Unduh": [],
+    }
+    icons = dict(
+        zip(
+            ops,
+            "space_dashboard pivot_table_chart swap_vert history track_changes inventory_2 fact_check edit_note download".split(),
+        )
+    )
+    with st.sidebar:
+        html(
+            '<div class="brand"><svg viewBox="0 0 40 40"><path fill="#60dac7" d="M2 11L20 1L38 11L20 21Z"/><path fill="#24a69b" d="M2 15L18 24V40L2 31Z"/><path fill="#d4fbf1" d="M38 15L22 24V40L38 31Z"/></svg><div>BIMA<small>Manajemen persediaan</small></div></div>'
+        )
+        nav = st.radio(
+            "Menu laporan",
+            list(ops),
+            format_func=lambda x: f":material/{icons[x]}:  {x}",
+            key="nav",
+            label_visibility="collapsed",
+        )
+        st.divider()
+        with st.popover("Ganti data", icon=":material/swap_horiz:", width="stretch"):
+            st.write("Unduh perubahan yang ingin disimpan sebelum membuka sesi baru.")
+            st.button("Mulai sesi baru", on_click=reset)
+    judul = {
+        "Ringkasan": "Ringkasan persediaan",
+        "Umur": "Umur persediaan",
+        "Penyerapan": "Penyerapan stok lama",
+        "Nonpenyelenggara": "Stok nonpenyelenggara",
+        "Pemeriksaan": "Pemeriksaan data",
+    }.get(nav, nav)
+    status = "SIMULASI" if ss.get("sim") else "PT BIMA"
+    html(
+        f'<div class="kicker">{status} &nbsp; / &nbsp; {periode(cut).upper()}</div><div class="title3">{judul}</div>'
+    )
+    if any(r["Kontrol"].Catatan.str.startswith("Sumber kosong")):
+        st.warning(
+            "Sumber belum lengkap. Periksa data yang kosong di menu Pemeriksaan."
+        )
+    if abs(last.Akhir - r["Inventory"].Nilai.sum()) > 1:
+        st.error("Saldo mutasi dan MB5B berbeda. Periksa periode dan saldo awal.")
+    if cut.day != calendar.monthrange(cut.year, cut.month)[1]:
+        st.warning("Posisi stok belum mencapai akhir bulan.")
+    lama = r["Umur"].loc[r["Umur"].Umur == ">1 tahun", "Jumlah"].sum()
+    rasio = lama / r["Umur"].Jumlah.sum() if r["Umur"].Jumlah.sum() else 0
+    ra = r["Kinerja area"]
+    target = ra.Target.sum()
+    kartu = [
+        (
+            "Saldo akhir",
+            last.Akhir,
+            f"{angka_id(last.Perubahan * 100)}% dari awal bulan",
+        ),
+        ("Stok di atas 1 tahun", lama, f"{angka_id(rasio * 100)}% dari nilai stok"),
+        (
+            "Penyerapan stok lama",
+            ra.Realisasi.sum(),
+            (
+                f"{angka_id(ra.Realisasi.sum() / target * 100, 1)}% dari target"
+                if target
+                else "Target belum tersedia"
+            ),
+        ),
+        ("Nonpenyelenggara", r["Non area"].Jumlah.sum(), "Saldo akhir periode"),
+    ]
+    if nav == "Pivot Persediaan":
+        pivot(r["Inventory"], cut)
+        return
     if nav == "Ringkasan":
-        render_overview(ss.hasil, ss.cut)
-    elif nav == "Jelajah Data":
-        render_explorer(ss.hasil, ss.cut, ss.revision)
-    elif nav == "Koreksi Data":
-        render_corrections(ss.cut)
-    elif nav == "Kualitas Data":
-        render_quality(ss.hasil)
-    elif nav == "Ekspor Laporan":
-        render_exports(ss.hasil, ss.cut)
+        html(
+            '<div class="statgrid">'
+            + "".join(
+                f'<div title="{rupiah(v)}" class="stat"><div class="lab">{l}</div><b>{singkat(v)}</b><small>{txt}</small></div>'
+                for l, v, txt in kartu
+            )
+            + "</div>"
+        )
+    if nav == "Edit data":
+        st.subheader("Koreksi data sumber")
+        st.caption(
+            "Template Input_ yang terisi menggantikan sheet asli untuk sumber yang sama. Unduh perubahan agar bisa dipakai lagi."
+        )
+        st.caption(
+            "Pilih satu sumber, edit baris lalu simpan. Untuk data besar gunakan template. Nomor baris dihitung dari nol."
+        )
+        key = st.selectbox("Sumber yang akan diedit", list(S))
+        df = ss.data[key]
+        st.caption(f"{len(df):,} baris")
+        page = st.number_input("Halaman", 1, max(1, (len(df) + 499) // 500), 1)
+        start = (page - 1) * 500
+        with st.form("ubah"):
+            changes = st.data_editor(
+                df.iloc[start : start + 500].fillna("").astype(str),
+                num_rows="dynamic",
+                width="stretch",
+                key=f"edit_{key}_{page}_{ss.get('versi', 0)}",
+            )
+            if st.form_submit_button("Simpan perubahan dan hitung ulang"):
+                try:
+                    import pandas as pd
+
+                    new = dict(ss.data)
+                    new[key] = pd.concat(
+                        [df.iloc[:start], changes.fillna(""), df.iloc[start + 500 :]],
+                        ignore_index=True,
+                    )
+                    result = hitung(new, cut)
+                    ss.data, ss.hasil = new, result
+                    ss.versi = ss.get("versi", 0) + 1
+                    ss.pop("unduh", None)
+                    st.rerun()
+                except Exception as e:
+                    st.error(str(e))
+        if st.button("Siapkan salinan sumber ini"):
+            st.download_button(
+                "Unduh input " + key, ekspor({key: df}, True), f"Input_{key}.xlsx"
+            )
+        return
+    if nav == "Ringkasan":
+        import altair as alt
+
+        a, b = st.columns([1.35, 1], gap="medium")
+        with a.container(border=True, key="panel_trend"):
+            st.subheader("Pergerakan saldo")
+            mode = st.segmented_control(
+                "Grafik",
+                ["Saldo akhir", "Masuk dan keluar"],
+                default="Saldo akhir",
+                label_visibility="collapsed",
+            )
+            mon = r["Mutasi bulanan"].copy()
+            skala, unit = (
+                (1e9, "miliar") if mon.Akhir.abs().max() >= 1e9 else (1e6, "juta")
+            )
+            st.caption(f"Nilai bulanan dalam {unit} rupiah")
+            mon["Bulan"] = mon.Bulan.map(lambda n: BULAN[int(n) - 1][:3])
+            mon["Saldo"] = mon.Akhir / skala
+            mon["Nilai"] = mon.Akhir.map(rupiah)
+            base = alt.Chart(mon).encode(
+                x=alt.X(
+                    "Bulan:N",
+                    sort=None,
+                    title=None,
+                    axis=alt.Axis(labelAngle=0, labelOverlap=True),
+                ),
+                y=alt.Y("Saldo:Q", title=None, scale=alt.Scale(zero=False)),
+                tooltip=["Bulan", "Nilai"],
+            )
+            shade = alt.Gradient(
+                gradient="linear",
+                stops=[
+                    alt.GradientStop(color="#6ad4bd", offset=0),
+                    alt.GradientStop(color="#ffffff", offset=1),
+                ],
+                x1=0,
+                x2=0,
+                y1=0,
+                y2=1,
+            )
+            lo = mon.Saldo.min() - max(0.12 * (mon.Saldo.max() - mon.Saldo.min()), 0.01)
+            mon["Dasar"] = lo
+            fill = base.mark_area(color=shade, opacity=0.45).encode(
+                y2=alt.Y2("Dasar:Q")
+            )
+            line = base.mark_line(strokeWidth=3, color="#087d75")
+            points = base.mark_point(
+                filled=True, size=65, stroke="white", strokeWidth=1.3, color="#076961"
+            )
+            if mode == "Masuk dan keluar":
+                flow = mon.melt(
+                    id_vars="Bulan",
+                    value_vars=["Masuk", "Keluar"],
+                    var_name="Arus",
+                    value_name="NilaiRp",
+                )
+                flow["Nilai"] = flow.NilaiRp.map(rupiah)
+                flow["Skala"] = flow.NilaiRp / skala
+                plot(
+                    alt.Chart(flow)
+                    .mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3)
+                    .encode(
+                        x=alt.X(
+                            "Bulan:N",
+                            sort=None,
+                            title=None,
+                            axis=alt.Axis(labelAngle=0, labelOverlap=True),
+                        ),
+                        xOffset="Arus:N",
+                        y=alt.Y("Skala:Q", title=None),
+                        color=alt.Color(
+                            "Arus:N",
+                            scale=alt.Scale(
+                                domain=["Masuk", "Keluar"], range=["#107e77", "#6573c8"]
+                            ),
+                            legend=alt.Legend(orient="top", title=None),
+                        ),
+                        tooltip=["Bulan", "Arus", "Nilai"],
+                    ),
+                    200,
+                )
+            else:
+                plot(fill + line + points, 225)
+            st.caption(
+                f"{BULAN[cut.month - 1]} · Masuk {singkat(last.Masuk)}   ·   Keluar {singkat(last.Keluar)}"
+            )
+        with b.container(border=True, key="panel_age"):
+            st.subheader("Umur persediaan")
+            st.caption("Proporsi nilai stok per kelompok umur")
+            st.markdown(
+                f"**{angka_id(100 * rasio, 1)}%** dari nilai stok berumur lebih dari satu tahun."
+            )
+            umur = r["Umur"].set_index("Umur")
+            labels = UMUR + (
+                ["Belum diketahui"] if "Belum diketahui" in umur.index else []
+            )
+            with st.container(gap=None):
+                for label, warna in zip(
+                    labels,
+                    ["#147c75", "#349997", "#518bb7", "#657596", "#c27731", "#a7b0b8"],
+                ):
+                    val = umur.loc[label, "Jumlah"] if label in umur.index else 0
+                    bar(
+                        label,
+                        val,
+                        val / umur.Jumlah.sum() if umur.Jumlah.sum() else 0,
+                        warna,
+                    )
+        if abs(last.Masuk - last.Keluar) > 0.005:
+            arah = "naik" if last.Masuk > last.Keluar else "turun"
+            insight(
+                f"Saldo {BULAN[cut.month - 1]} {arah} {singkat(abs(last.Masuk - last.Keluar))} dibanding awal bulan. Stok berumur lebih dari satu tahun menyumbang {angka_id(rasio * 100)}% dari nilai persediaan."
+            )
+        with st.expander("Bandingkan saldo akhir antartahun"):
+            z = r["Dashboard"].pivot_table(
+                index="Bulan", columns="Tahun", values="Nilai", aggfunc="sum"
+            )
+            if not z.empty:
+                z.columns = [str(int(c)) for c in z.columns]
+                st.line_chart(z)
+            else:
+                st.caption("Riwayat belum tersedia.")
+    elif nav == "Stok dan mutasi":
+        pilih = st.selectbox(
+            "Wilayah untuk kedua grafik",
+            ["Semua area"] + sorted(x for x in r["Inventory"].Area.unique() if x),
+            key="wilayahstok",
+        )
+        inv = r["Inventory"]
+        if pilih != "Semua area":
+            inv = inv[inv.Area == pilih]
+        a, b = dua()
+        with a:
+            st.subheader("Site dengan nilai stok terbesar")
+            st.caption(
+                "Lima site teratas dan kontribusinya terhadap nilai stok wilayah terpilih."
+            )
+            ranking(inv.groupby("Site").Nilai.sum())
+        with b:
+            st.subheader("Komposisi material")
+            st.caption("Nilai stok per kategori dan persentasenya di wilayah terpilih.")
+            ranking(inv.groupby("Kategori").Nilai.sum(), 8, "#4773ab")
+        with st.expander("Bandingkan nilai masuk dan keluar per bulan"):
+            flow = r["Mutasi bulanan"].copy()
+            flow.Bulan = flow.Bulan.map(lambda x: BULAN[int(x) - 1][:3])
+            st.caption("Seluruh area · Januari sampai periode laporan")
+            grouped(flow, "Bulan", {"Masuk": "#07837b", "Keluar": "#5577b0"})
+    elif nav == "Umur":
+        age = r["Umur site"]
+        a, b = dua()
+        with a:
+            st.subheader("Umur stok per area")
+            st.caption(
+                "Bagian berwarna lebih gelap menunjukkan proporsi yang lebih besar dalam area yang sama."
+            )
+            labels = UMUR + (
+                ["Belum diketahui"] if "Belum diketahui" in age.Umur.values else []
+            )
+            z = age.pivot_table(
+                index="Area",
+                columns="Umur",
+                values="Jumlah",
+                aggfunc="sum",
+                fill_value=0,
+            ).reindex(columns=labels, fill_value=0)
+            parts = [
+                '<div style="overflow:auto"><div style="min-width:440px"><div class="cellscale"><span>Area</span>'
+            ]
+            parts.extend(
+                f'<span style="font-size:12px">{escape(k.replace(" bulan", " bln").replace(" tahun", " th"))}</span>'
+                for k in labels
+            )
+            parts.append("</div>")
+            for area, row in z.iterrows():
+                parts.append(
+                    f'<div class="cellscale"><span style="font-size:13px;font-weight:650">{escape(str(area))}</span>'
+                )
+                for val in row:
+                    p = val / row.sum() if row.sum() else 0
+                    bg, fg = (
+                        ("#07655f", "white")
+                        if p >= 0.4
+                        else (
+                            ("#137c75", "white")
+                            if p >= 0.3
+                            else (
+                                ("#91d4c8", "#103c42")
+                                if p >= 0.2
+                                else (
+                                    ("#c5e9df", "#164457")
+                                    if p >= 0.1
+                                    else ("#eef5f6", "#25475c")
+                                )
+                            )
+                        )
+                    )
+                    text = angka_id(100 * p, 1) + "%" if row.sum() else "–"
+                    parts.append(
+                        f'<span title="{rupiah(val)}" style="font-size:13px;background:{bg};color:{fg};font-weight:600">{text}</span>'
+                    )
+                parts.append("</div>")
+            html("".join(parts) + "</div></div>")
+        with b:
+            st.subheader("Stok di atas satu tahun")
+            st.caption(
+                "Lima site dengan nilai stok lama terbesar dan porsi masing-masing dari total stok lama."
+            )
+            ranking(
+                age[age.Umur == ">1 tahun"].groupby("Site").Jumlah.sum(), 5, "#c47a32"
+            )
+    elif nav == "Penyerapan":
+        a, b = dua()
+        with a:
+            st.subheader("Target dan realisasi kumulatif")
+            grouped(ra, "Area", {"Target": "#92a9c7", "Realisasi": "#087d75"})
+        with b:
+            st.subheader("Pencapaian per area")
+            st.caption(
+                "Garis vertikal menandai 100% target. Semua batang memakai skala yang sama."
+            )
+            mx = max([1.15] + [float(x) * 1.04 for x in ra.Capaian.dropna()])
+            for row in ra.itertuples():
+                if row.Target <= 0:
+                    st.caption(f"{row.Area} · target belum tersedia")
+                    continue
+                c = "#0e8478" if row.Capaian >= 1 else "#d68b35"
+                tag = badge(
+                    angka_id(100 * row.Capaian, 1) + "%",
+                    "" if row.Capaian >= 1 else "warn",
+                )
+                html(
+                    f'<div class="hbar" style="padding-bottom:0"><div class="row"><b>{escape(str(row.Area))}</b>{tag}</div><div style="position:relative;background:#e7eef3;height:9px;border-radius:6px;margin:9px 0"><div style="height:9px;border-radius:6px;background:{c};width:{max(0, 100 * row.Capaian / mx)}%"></div><i style="position:absolute;left:{100 / mx}%;top:-4px;height:17px;border-left:2px solid #172e45"></i></div></div>'
+                )
+        perlu = ra[(ra.Target > 0) & (ra.Realisasi < ra.Target)]
+        if len(perlu):
+            x = (
+                perlu.assign(selisih=perlu.Target - perlu.Realisasi)
+                .nlargest(1, "selisih")
+                .iloc[0]
+            )
+            insight(
+                f"{len(perlu)} area belum mencapai target. Kekurangan terbesar ada di {x.Area}, sebesar {singkat(x.selisih)}.",
+                True,
+            )
+        elif (ra.Target > 0).any():
+            insight("Semua area dengan target positif telah mencapai target kumulatif.")
+    elif nav == "Nonpenyelenggara":
+        z = r["Non area"]
+        a, b = dua()
+        with a:
+            st.subheader("Saldo nonpenyelenggara")
+            grouped(
+                z.rename(columns={"Awal": "Saldo awal", "Jumlah": "Saldo akhir"}),
+                "Area",
+                {"Saldo awal": "#9aacc9", "Saldo akhir": "#127e76"},
+            )
+        with b:
+            st.subheader("Umur stok nonpenyelenggara")
+            ranking(r["Non umur"].groupby("Umur").Jumlah.sum(), 6, "#5078ac")
+        sel = z.Selisih.sum()
+        if abs(sel) > 0.01:
+            insight(
+                f"Selisih pembelian seluruh site terhadap cakupan Excel sebesar {rupiah(sel)}. Lihat kolom Selisih pada tabel Non site.",
+                True,
+            )
+        st.download_button(
+            "Unduh lembar rencana 30 hari",
+            ekspor({"Plan": r["Rencana baru"]}, True),
+            "Input_Plan.xlsx",
+        )
+        st.info(
+            "PembelianExcel mengikuti cakupan kolom pembelian laporan asal. Pembelian mencakup seluruh site. Nilai penyerapan negatif menunjukkan pengurangan stok. Edit jadwal melalui sumber Plan."
+        )
+    elif nav == "Pemeriksaan":
+        st.write(
+            "Saldo mutasi dikurangi MB5B",
+            rupiah(last.Akhir - r["Inventory"].Nilai.sum()),
+        )
+        st.write(
+            "Nilai umur dikurangi MB5B",
+            rupiah(r["Umur"].Jumlah.sum() - r["Inventory"].Nilai.sum()),
+        )
+        st.caption(
+            "Kontrol umur membandingkan seluruh lokasi dengan cakupan baris 5–66 pada susunan asli November."
+        )
+    if nav != "Unduh":
+        with st.container(border=True, key="panel_detail"):
+            detail(r, ops, nav)
+
+    else:
+        st.subheader("Unduh laporan Excel")
+        pilihan = st.multiselect(
+            "Isi laporan Excel",
+            list(r),
+            default=[
+                k for k in r if k not in ["Detail umur", "Transaksi", "Inventory"]
+            ],
+            key="pilihan",
+        )
+        st.caption(
+            "Detail transaksi dan umur berukuran besar. Gunakan CSV pada halaman tabel agar lebih hemat memori."
+        )
+        if st.button("Siapkan laporan", disabled=not pilihan):
+            with st.spinner("Menyusun workbook"):
+                ss.unduh = (pilihan, ekspor({k: r[k] for k in pilihan}))
+        if "unduh" in ss and pilihan == ss.unduh[0]:
+            st.download_button(
+                "Unduh laporan Excel",
+                ss.unduh[1],
+                f"Persediaan_{cut}.xlsx",
+                type="primary",
+            )
+
+
+def detail(r, ops, nav):
+    st.subheader("Rincian laporan")
+    f1, f2 = st.columns([1, 2])
+    n = f1.selectbox("Tabel", [k for k in ops[nav] if k in r])
+    search = f2.text_input(
+        "Cari dalam tabel",
+        placeholder="Kode material, site, PO, atau nama",
+        key="cari_" + n,
+    )
+    v = r[n]
+    if n == "Minimum":
+        st.info(
+            "Sumber dari sheet Minimum Stock atau Input_Minimum. M4 berarti April dan M12 berarti Desember. Cek sel kosong di sumber sebelum menafsirkan angka nol."
+        )
+        v = v.rename(columns={f"M{i}": BULAN[i - 1] for i in range(4, 13)})
+    if "Area" in v:
+        area = st.multiselect(
+            "Area",
+            sorted(v.Area.dropna().unique()),
+            placeholder="Semua area",
+            format_func=lambda x: x or "Belum dipetakan",
+        )
+        if area:
+            v = v[v.Area.isin(area)]
+
+    if search:
+        mask = None
+        for c in v.select_dtypes(include=["object", "string"]):
+            cond = (
+                v[c].astype(str).str.contains(search, case=False, regex=False, na=False)
+            )
+            mask = cond if mask is None else mask | cond
+        if mask is not None:
+            v = v[mask]
+    st.caption(
+        f"{angka_id(len(v), 0)} baris  ·  Nilai dalam rupiah. Filter berlaku untuk tabel ini. Total mencakup semua halaman hasil filter."
+    )
+    tampil(v, n)
+    if len(v) and st.button("Siapkan CSV tabel terfilter"):
+        csv = v.copy()
+        for c in csv.select_dtypes(include=["object", "string"]):
+            csv[c] = csv[c].astype(str).str.replace(r"^([=+@-])", r"'\1", regex=True)
+        st.download_button(
+            "Unduh CSV", csv.to_csv(index=False).encode("utf-8-sig"), n + ".csv"
+        )
 
 
 if __name__ == "__main__":

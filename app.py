@@ -2,6 +2,7 @@
 import calendar
 import datetime as dt
 import io
+import re
 
 import streamlit as st
 
@@ -104,9 +105,19 @@ def pilih(k, raw):
 
 def baca(files, info=lambda x: None):
     import pandas as pd
-    from python_calamine import CalamineWorkbook
+    try:
+        from python_calamine import CalamineWorkbook
+    except ModuleNotFoundError as exc:
+        if exc.name != "python_calamine":
+            raise
+        raise RuntimeError(
+            "Pembaca Excel belum terpasang di server (python-calamine). "
+            "Sertakan requirements.txt di folder app.py pada repository, "
+            "lalu tunggu pemasangan dependensi sebelum mengunggah kembali."
+        ) from exc
     data = kosong()
     asal = {}
+    asal_template = {}
     pengganti = set()
     for file in files:
         file.seek(0)
@@ -114,8 +125,11 @@ def baca(files, info=lambda x: None):
         try:
             for name in book.sheet_names:
                 for k, (sheet, _, _, cols) in S.items():
-                    template = name == "Input_" + k
-                    if not template and name != sheet:
+                    normalized_name = name.strip()
+                    template = re.fullmatch(
+                        r"input[\s_]+" + re.escape(k), normalized_name, flags=re.IGNORECASE
+                    ) is not None
+                    if not template and normalized_name != sheet:
                         continue
                     info("Membaca " + name)
                     sh = book.get_sheet_by_name(name)
@@ -158,9 +172,9 @@ def baca(files, info=lambda x: None):
                     if x.empty:
                         continue
                     if k in asal:
-                        if template and not asal[k].startswith("Input_"):
+                        if template and not asal_template[k]:
                             pengganti.add(k)
-                        elif not template and asal[k].startswith("Input_"):
+                        elif not template and asal_template[k]:
                             pengganti.add(k)
                             continue
                         else:
@@ -169,12 +183,14 @@ def baca(files, info=lambda x: None):
                             )
                     data[k] = x.reset_index(drop=True)
                     asal[k] = name
+                    asal_template[k] = template
                     del raw, sh
         finally:
             book.close()
     if not asal:
         raise ValueError(
-            "Nama sheet tidak dikenali. Gunakan template atau workbook asli."
+            "Nama sheet tidak dikenali. Gunakan Input_MB5B / Input MB5B, "
+            "Input_MB51 / Input MB51, atau nama sheet workbook asli."
         )
     if pengganti:
         info("Template pengganti dipakai untuk " + ", ".join(sorted(pengganti)))
@@ -243,17 +259,12 @@ def banding(x, y):
 
 
 def validasi_master(x, key, cols, nama):
-    """Reject conflicting reference rows; identical duplicate rows remain harmless."""
+    """Count conflicting keys; lookup keeps the original first-row source behavior."""
     if x.empty:
-        return
+        return 0
     counts = x.groupby(key, dropna=False)[cols].nunique(dropna=False)
     conflict = counts.gt(1).any(axis=1)
-    if conflict.any():
-        sample = counts.index[conflict][0]
-        raise ValueError(
-            f"Master {nama} memiliki kunci {sample!s} dengan informasi berbeda. "
-            "Samakan data referensi atau sisakan satu versi sebelum dihitung."
-        )
+    return int(conflict.sum())
 
 
 def hitung(data, cut):
@@ -323,7 +334,11 @@ def hitung(data, cut):
         ("Lokasi", ["Plant"], ["Gudang", "Area"]),
         ("ME5A", ["PO"], ["Vendor"]),
     ]:
-        validasi_master(D[source], key, cols, source)
+        cat(
+            f"Master {source}: kunci dengan referensi berbeda; "
+            "menggunakan baris pertama sesuai urutan sumber",
+            validasi_master(D[source], key, cols, source),
+        )
     # A blank transaction Site should use the known Plant master. Keep any
     # nonblank source Site unchanged, including the historical naming policy.
     for source in ["MB51", "Riwayat"]:
@@ -689,7 +704,50 @@ import altair as alt
 import numpy as np
 import pandas as pd
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
+RUNTIME_REQUIREMENTS = (
+    "streamlit==1.52.2",
+    "pandas==2.2.3",
+    "numpy==2.3.5",
+    "altair==6.4.0",
+    "python-calamine==0.11.0",
+    "XlsxWriter==3.3.5",
+)
+
+
+def missing_excel_packages():
+    """Check the two Excel dependencies before rendering uploads or templates."""
+    from importlib.util import find_spec
+    return [
+        package for module, package in [
+            ("python_calamine", "python-calamine"),
+            ("xlsxwriter", "XlsxWriter"),
+        ] if find_spec(module) is None
+    ]
+
+
+def render_dependency_setup(missing):
+    st.title("Persiapan aplikasi")
+    st.error("Dependensi Excel belum terpasang di server: " + ", ".join(missing) + ".")
+    st.write(
+        "File Excel belum diperiksa. Lengkapi pemasangan aplikasi terlebih dahulu "
+        "agar pembacaan workbook dan pembuatan template dapat berjalan."
+    )
+    st.markdown(
+        "1. Letakkan **requirements.txt** dalam folder yang sama dengan **app.py** "
+        "pada repository yang terhubung ke Streamlit.\n"
+        "2. Simpan perubahan ke branch yang dipakai aplikasi dan tunggu proses pemasangan.\n"
+        "3. Jika aplikasi belum diperbarui, buka **Manage app → Reboot app**.\n"
+        "4. Setelah selesai, unggah kembali workbook."
+    )
+    contents = "# Python 3.12\n" + "\n".join(RUNTIME_REQUIREMENTS) + "\n"
+    st.download_button(
+        "Unduh requirements.txt", contents.encode("utf-8"), "requirements.txt",
+        mime="text/plain", key="dependency_requirements",
+    )
+    with st.expander("Isi dependensi yang perlu dipasang"):
+        st.code(contents, language="text")
+
 BULAN = "Januari Februari Maret April Mei Juni Juli Agustus September Oktober November Desember".split()
 RATIO_COLS = {"Perubahan", "Capaian", "Proporsi"}
 MONEY_COLS = {
@@ -770,6 +828,12 @@ def ekspor(tabel, template=False):
     """Export typed Excel cells with filter, frozen headers, and usable number formats."""
     if not tabel:
         raise ValueError("Pilih sedikitnya satu tabel untuk diekspor.")
+    from importlib.util import find_spec
+    if find_spec("xlsxwriter") is None:
+        raise RuntimeError(
+            "Pembuat Excel belum terpasang di server (XlsxWriter). "
+            "Lengkapi requirements.txt dan tunggu pemasangan dependensi."
+        )
     buf = io.BytesIO()
     with pd.ExcelWriter(
         buf, engine="xlsxwriter",
@@ -1927,7 +1991,10 @@ def render_landing():
         files = st.file_uploader(
             "File sumber Excel", type=["xlsx"], accept_multiple_files=True, key="upload_files",
         )
-        st.caption("Sheet Input_ pada template yang terisi menjadi pengganti sumber asli yang sama.")
+        st.caption(
+            "Nama sheet Input_MB5B maupun Input MB5B dikenali. "
+            "Template terisi menjadi pengganti sumber asli yang sama."
+        )
         if st.button(
             "Proses & buka dashboard", type="primary", width="stretch",
             disabled=not files, icon=":material/analytics:", key="upload_run",
@@ -2432,6 +2499,10 @@ def main():
         page_title="BIMA | Persediaan", page_icon="📦", layout="wide",
         initial_sidebar_state="expanded",
     )
+    missing_packages = missing_excel_packages()
+    if missing_packages:
+        render_dependency_setup(missing_packages)
+        return
     gaya()
     ss = st.session_state
     if ss.pop("reset_views_pending", False):
@@ -2467,6 +2538,14 @@ def main():
     missing = ss.hasil["Sumber"].query("Baris == 0").Input.tolist()
     if missing and nav != "Kualitas Data":
         st.warning("Sumber pendukung belum lengkap: " + ", ".join(missing) + ". Tinjau Kualitas Data.")
+    master_notes = ss.hasil["Kontrol"]
+    master_notes = master_notes[master_notes.Catatan.str.startswith("Master ", na=False)]
+    if not master_notes.empty and nav != "Kualitas Data":
+        st.warning(
+            "Ada referensi master yang berbeda untuk kode yang sama. "
+            "Pemetaan mengikuti baris pertama sesuai kode awal. "
+            "Rincian catatan tersedia di Kualitas Data."
+        )
     if nav == "Ringkasan":
         render_overview(ss.hasil, ss.cut)
     elif nav == "Jelajah Data":

@@ -1,7 +1,5 @@
-# Python 3.12. Versions used to validate this release.
-streamlit==1.52.2
-pandas==2.2.3
+streamlit==1.68.0
+pandas==2.3.3
 numpy==2.3.5
-altair==6.4.0
 python-calamine==0.11.0
-XlsxWriter==3.3.5
+xlsxwriter==3.3.5

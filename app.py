@@ -104,66 +104,130 @@ def pilih(k, raw):
     return x[x.iloc[:, 0].ne("")].reset_index(drop=True)
 
 
-def baca(files, info=lambda x: None):
+def normal(teks):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKC",str(teks)).casefold() if c.isalnum())
+
+
+def sumber(nama):
+    token=normal(nama)
+    for k,(asli,_,_,_) in S.items():
+        if token==normal("Input_"+k):
+            yield k,True
+        elif token==normal(asli):
+            yield k,False
+        elif k in ("MB5B","MB51") and token==normal(k):
+            yield k,True
+
+
+def tabel_input(rows, k, nama):
     import pandas as pd
-    from python_calamine import CalamineWorkbook
+    from itertools import islice
+    cols=S[k][3].split()
+    keys=[normal(c) for c in cols]
+    count=0
+    for row in islice(rows,12):
+        labels=[normal(c) if c is not None else "" for c in row]
+        if all(x in labels for x in keys):
+            if any(labels.count(x)>1 for x in keys):
+                raise ValueError(f"{nama} memiliki nama kolom ganda. Gunakan header template.")
+            idx=[labels.index(x) for x in keys]
+            break
+        count+=sum(bool(v) for v in labels)
+    else:
+        if not count:
+            return pd.DataFrame(columns=cols)
+        raise ValueError(f"Header {nama} belum sesuai. Kolom yang diperlukan adalah {', '.join(cols)}.")
+    def ambil_baris():
+        for r in rows:
+            if idx[0]<len(r) and r[idx[0]] not in ("",None):
+                yield [r[i] if i<len(r) and r[i] is not None else "" for i in idx]
+    it=ambil_baris()
+    parts=[]
+    while batch:=list(islice(it,8000)):
+        parts.append(pd.DataFrame(batch,columns=cols))
+    return pd.concat(parts,ignore_index=True) if parts else pd.DataFrame(columns=cols)
 
-    data = kosong()
-    asal = {}
-    pengganti = set()
-    for file in files:
-        file.seek(0)
-        book = CalamineWorkbook.from_filelike(file)
-        for name in book.sheet_names:
-            for k, (sheet, _, _, cols) in S.items():
-                template = name == "Input_" + k
-                if not template and name != sheet:
-                    continue
-                info("Membaca " + name)
-                sh = book.get_sheet_by_name(name)
-                if sh.height * sh.width > 45000000:
-                    raise ValueError("Rentang terlalu besar di " + name)
-                if template and sh.start == (0, 0):
-                    from itertools import islice
 
-                    rows = iter(sh.iter_rows())
-                    chunks = []
-                    while batch := list(islice(rows, 8000)):
-                        chunks.append(pd.DataFrame(batch))
-                    if not chunks:
-                        continue
-                    raw = pd.concat(chunks, ignore_index=True)
-                    del chunks
+def baca_workbook(file,info,cadangan=False):
+    import pandas as pd
+    file.seek(0)
+    if cadangan:
+        from openpyxl import load_workbook
+        book=load_workbook(file,read_only=True,data_only=True,keep_links=False)
+    else:
+        from python_calamine import CalamineWorkbook
+        book=CalamineWorkbook.from_filelike(file)
+    try:
+        names=book.sheetnames if cadangan else book.sheet_names
+        found=[]
+        for name in names:
+            for k,template in sumber(name):
+                info("Membaca "+name)
+                if cadangan:
+                    sh=book[name]
+                    if (sh.max_row or 0)*(sh.max_column or 0)>45000000:
+                        raise ValueError("Rentang terlalu besar di "+name)
+                    sh.reset_dimensions()
+                    rows=iter(sh.values)
                 else:
-                    raw = pd.DataFrame(sh.to_python(skip_empty_area=False))
+                    sh=book.get_sheet_by_name(name)
+                    if sh.height*sh.width>45000000:
+                        raise ValueError("Rentang terlalu besar di "+name)
+                    rows=iter(sh.iter_rows()) if template else None
                 if template:
-                    raw.columns = raw.iloc[0]
-                    x = raw.iloc[1:][cols.split()].copy()
-                    x = x[x.iloc[:, 0] != ""]
+                    x=tabel_input(rows,k,name)
+                elif cadangan:
+                    raw=pd.DataFrame(rows).fillna("")
+                    x=pilih(k,raw)
+                    del raw
                 else:
-                    x = pilih(k, raw)
-                if x.empty:
-                    continue
-                if k in asal:
-                    if template and not asal[k].startswith("Input_"):
-                        pengganti.add(k)
-                    elif not template and asal[k].startswith("Input_"):
-                        pengganti.add(k)
-                        continue
-                    else:
-                        raise ValueError(
-                            "Sumber ganda untuk " + k + ". Pilih satu versi."
-                        )
-                data[k] = x.reset_index(drop=True)
-                asal[k] = name
-                del raw, sh
+                    x=pilih(k,pd.DataFrame(sh.to_python(skip_empty_area=False)))
+                if not x.empty:
+                    found.append((k,template,x))
+                del sh,rows
+        return names,found
+    finally:
         book.close()
-    if not asal:
-        raise ValueError(
-            "Nama sheet tidak dikenali. Gunakan template atau workbook asli."
-        )
+
+
+def baca(files, info=lambda x: None, kompatibel=False):
+    data=kosong()
+    asal={}
+    pengganti=set()
+    for file in files:
+        title=getattr(file,"name","Workbook")
+        names,found=[],[]
+        if not kompatibel:
+            try:
+                names,found=baca_workbook(file,info)
+            except Exception:
+                # Pembaca kedua memeriksa kembali berkas dari awal.
+                pass
+        if not found:
+            info("Membaca struktur Excel dalam mode kompatibilitas")
+            try:
+                names,found=baca_workbook(file,info,True)
+            except ValueError:
+                raise
+            except Exception as e:
+                raise ValueError(f"{title} gagal dibuka. Simpan ulang sebagai Excel Workbook (.xlsx) tanpa kata sandi.") from e
+        if not found:
+            daftar=", ".join(names[:20]) or "tidak ada"
+            if any(list(sumber(n)) for n in names):
+                raise ValueError(f"{title} berisi sheet yang dikenali tetapi tidak ada baris data. Periksa isi di bawah header.")
+            raise ValueError(f"{title} tidak memuat sheet input yang sesuai. Sheet terbaca: {daftar}. Gunakan Input_MB5B dan Input_MB51 atau workbook sumber.")
+        for k,template,x in found:
+            if k in asal:
+                if asal[k]==template:
+                    raise ValueError("Sumber ganda untuk "+k+". Pilih satu versi.")
+                pengganti.add(k)
+                if not template:
+                    continue
+            data[k]=x.reset_index(drop=True)
+            asal[k]=template
     if pengganti:
-        info("Template pengganti dipakai untuk " + ", ".join(sorted(pengganti)))
+        info("Template pengganti dipakai untuk "+", ".join(sorted(pengganti)))
     return data
 
 
@@ -1346,7 +1410,7 @@ def main():
         html(
             '<div class="mast"><strong>BIMA</strong><span>Manajemen persediaan</span><small>'
             + ("Simulasi · " if ss.get("sim") else "")
-            + (periode(ss.cut) if ready else "Laporan bulanan")
+            + (periode(ss.cut) if ready else "Laporan bulanan · v3.1")
             + "</small></div>"
         )
     if not ready:
@@ -1364,6 +1428,10 @@ def main():
             )
             st.caption(
                 "Gunakan satu file input gabungan atau pilih kelima workbook asli sekaligus."
+            )
+            kompatibel = st.checkbox(
+                "Mode kompatibilitas Excel",
+                help="Aktifkan jika nama sheet tidak dikenali. Pembacaan dapat memerlukan waktu lebih lama.",
             )
             load = st.button(
                 "Proses laporan",
@@ -1402,7 +1470,7 @@ def main():
             try:
                 with st.status("Membaca sumber data", expanded=True) as status:
                     cut = dt.date(2026, 11, 30) if demo else cut
-                    data = contoh() if demo else baca(files, st.write)
+                    data = contoh() if demo else baca(files, st.write, kompatibel)
                     status.update(label="Menghitung saldo dan mencocokkan transaksi")
                     result = hitung(data, cut)
                     ss.update(data=data, hasil=result, cut=cut, sim=demo)
@@ -1411,7 +1479,7 @@ def main():
                     )
                 st.rerun()
             except Exception as e:
-                st.error(f"Periksa periode dan format sumber. {e}")
+                st.error(f"{e}")
         return
     r = ss.hasil
     cut = ss.cut

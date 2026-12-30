@@ -656,6 +656,7 @@ def hitung(data, cut):
     if abs(mon.Akhir.iloc[-1] - inv.Nilai.sum()) > 1:
         cat("Selisih nilai mutasi dan MB5B di atas Rp1", 1)
     hitung_pola(data, out, cat)
+    evaluasi_stok(out, cut)
     out["Sumber"] = pd.DataFrame(
         [[k, len(v), str(out["Parameter GI"].Akhir.iloc[0].date())
           if k in ("GI", "MP", "ParamGI") and "Parameter GI" in out else str(cut.date())]
@@ -1487,6 +1488,213 @@ def pivot(inv, cut):
     )
 
 
+def evaluasi_stok(r, cut):
+    """Satu baris per material dan plant. Nilai umur dihitung dahulu per jenis stok."""
+    import pandas as pd
+    import numpy as np
+    if "FSN" not in r:
+        return
+    akhir = r["Parameter GI"].Akhir.iloc[0]
+    cut = pd.Timestamp(cut)
+    key = ["Material","Plant"]
+    inv = r["Inventory"]
+    age = r["Detail umur"]
+    mb = r["Transaksi"]
+    a = age.loc[age.Sisa.gt(0), K+["Hari","Jumlah"]].copy()
+    a["Lama"] = a.Jumlah.where(a.Hari.gt(365),0)
+    a["TanpaTanggal"] = a.Jumlah.where(a.Hari.isna() | a.Hari.lt(0),0)
+    a = a.groupby(K,as_index=False)[["Jumlah","Lama","TanpaTanggal"]].sum()
+    x = inv.groupby(K,as_index=False).agg(Nilai=("Nilai","sum"), Qty=("Qty","sum"),
+        Unit=("Unit","first"), Nama=("Nama","first"), Site=("Site","first"),
+        Area=("Area","first"),Kategori=("Kategori","first")).merge(a,on=K,how="left",validate="1:1")
+    for c in ["Jumlah","Lama","TanpaTanggal"]:
+        x[c] = x[c].fillna(0)
+    x["CekUmur"] = (x.Nilai-x.Jumlah).abs().gt(1) | x.TanpaTanggal.gt(0) | x.Nilai.lt(0)
+    x = x.groupby(key,as_index=False).agg(Nama=("Nama","first"),Site=("Site","first"),
+        Area=("Area","first"),Kategori=("Kategori","first"),Unit=("Unit","first"),
+        Qty=("Qty","sum"),Nilai=("Nilai","sum"),Lama=("Lama","sum"),CekUmur=("CekUmur","max"))
+    x = x.merge(r["FSN"][key+["Pola","GIAktual","FrekuensiTahunan"]],on=key,how="left",validate="1:1")
+    x["Pola"] = x.Pola.fillna("Belum terpetakan")
+    # MB51 hanya untuk sinyal terbaru. Tidak mengubah klasifikasi GI berbasis reservasi.
+    b = mb.loc[mb.Posting.gt(akhir) & mb.Posting.le(cut)]
+    periode = pd.period_range(akhir+pd.Timedelta(days=1),cut,freq="M") if akhir<cut else []
+    tersedia = bool(len(periode) and set(periode).issubset(set(b.Posting.dt.to_period("M"))))
+    gi = b.loc[b.Gerak.isin(["201","202"])].groupby(key,as_index=False).agg(
+        BarisGI=("Gerak","size"), NetKeluar=("Qty","sum"), TglTerakhir=("Posting","max"))
+    x = x.merge(gi,on=key,how="left",validate="1:1")
+    x["NetKeluar"] = -x.NetKeluar.fillna(0)
+    x["BarisGI"] = x.BarisGI.fillna(0).astype(int)
+    x["Aktivitas"] = np.select([x.NetKeluar.gt(0),x.BarisGI.gt(0)],
+        ["Keluar neto","Periksa reversal"],default="Tanpa 201/202" if tersedia else "Cakupan terbatas")
+    x["Lama"] = x.Lama.mask(x.CekUmur)
+    sn = x.Pola.isin(POLA[2:])
+    x["Tindakan"] = np.select([x.Nilai.le(0),x.Pola.eq("Belum terpetakan"),x.CekUmur,
+        sn & x.NetKeluar.gt(0),sn & x.BarisGI.gt(0),sn & x.Lama.gt(0) & tersedia,
+        sn & x.Lama.gt(0),sn,x.Pola.eq(POLA[0])],
+        ["Periksa saldo","Lengkapi pemetaan","Rekonsiliasi umur","Perbarui pola GI",
+         "Telusuri reversal","Evaluasi stok lama","Verifikasi periode GI","Pantau kebutuhan",
+         "Periksa kecukupan"],default="Pantau berkala")
+    x["PrioritasRp"] = x.Lama.where(x.Tindakan.eq("Evaluasi stok lama"),0)
+    tujuan = x.loc[x.Pola.eq(POLA[0]) & x.NetKeluar.gt(0)].groupby(["Material","Unit"]).Plant.agg(", ".join)
+    x["PlantPembanding"] = pd.MultiIndex.from_frame(x[["Material","Unit"]]).map(tujuan).fillna("")
+    x.loc[x.PrioritasRp.eq(0),"PlantPembanding"] = ""
+    x = x.sort_values(["PrioritasRp","Nilai"],ascending=False).reset_index(drop=True)
+    r["Evaluasi stok"] = x
+    r["Evaluasi plant"] = x.groupby(["Area","Plant","Site"],as_index=False).agg(
+        Pasangan=("Material","size"),Saldo=("Nilai","sum"),PrioritasRp=("PrioritasRp","sum"),
+        PeriksaUmur=("CekUmur","sum")).sort_values("PrioritasRp",ascending=False)
+
+
+
+def dasbor_evaluasi(r, cut):
+    import pandas as pd
+    import json
+    p = r["Parameter GI"].iloc[0]
+    akhir = p.Akhir
+    cut = pd.Timestamp(cut)
+    d = r["Evaluasi stok"].copy()
+    d["TglTerakhir"] = d.TglTerakhir.dt.strftime("%Y-%m-%d")
+    post = (akhir + pd.Timedelta(days=1)).strftime("%d/%m/%Y")+" sampai "+cut.strftime("%d/%m/%Y") if cut>akhir else "tanpa periode lanjutan"
+    payload = dict(cols=d.columns.tolist(),rows=json.loads(d.to_json(orient="values",force_ascii=False)),
+                   start=p.Awal.strftime("%d/%m/%Y"),end=akhir.strftime("%d/%m/%Y"),cut=cut.strftime("%d/%m/%Y"),
+                   post=post,warning="Cakupan MB51 terbatas. Pastikan setiap bulan tersedia." if d.Aktivitas.eq("Cakupan terbatas").any() else "")
+    template = r"""<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIMA | Evaluasi persediaan</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f7;color:#142f41;font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}main{max-width:1380px;margin:auto;padding:18px}header{background:#103646;color:white;border-radius:16px;padding:22px 26px;display:flex;justify-content:space-between;align-items:center;gap:20px}header b{color:#77dfc7;letter-spacing:2px;font-size:12px}h1,h2,p{margin:0}h1{font-size:26px;font-weight:650;letter-spacing:-.7px}h2{font-size:17px;letter-spacing:-.25px}header p{font-size:13px;color:#d3e6ec}section,article{background:white;border:1px solid #dce6e8;border-radius:14px;padding:18px;min-width:0}section,.grid,.row{margin-top:14px}.row,.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.line{justify-content:space-between}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.cards{grid-template-columns:repeat(4,1fr)}small,.muted,label{color:#526c79;font-size:12px}strong{display:block;font-size:clamp(19px,2vw,27px);line-height:1.3;margin:6px 0;letter-spacing:-.7px}article:first-child{border-top:3px solid #ba5925}article:first-child strong{color:#ac481d}button,input,select{font:inherit;min-width:0;border:1px solid #cbdadd;border-radius:8px;padding:8px 12px;background:white;color:#16384a}button,select{cursor:pointer}button:hover,select:hover{border-color:#118375;background:#effaf7}button.primary{background:#106e65;color:white;border-color:#106e65}button:disabled{opacity:.45;cursor:default}label{flex:1;min-width:125px}label select{display:block;width:100%;font-size:13px;margin-top:3px}.row{align-items:flex-end}.note{background:#e0f2ed;padding:15px 18px;border-radius:10px;margin-top:14px;color:#124e49}.bar{display:grid;width:100%;grid-template-columns:32% 1fr 24%;align-items:center;gap:9px;text-align:left;padding:7px 0;border:none;font-size:13px}.bar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar b{text-align:right;font-weight:600}.track{height:14px;background:#edf2f4;border-radius:4px;overflow:hidden;display:flex}.track i{display:block;height:100%}.chart{margin:13px 0}.scroll{overflow:auto;max-height:465px;margin-top:14px}table{width:100%;border-collapse:collapse;font-size:13px;text-align:right;white-space:nowrap}td,th{padding:10px;border-bottom:1px solid #e4ecee}th{position:sticky;top:0;background:#edf3f5;font-weight:600;z-index:1}td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}td small{display:block;max-width:270px;overflow:hidden;text-overflow:ellipsis}td em{font-style:normal;color:#a3471b;font-weight:650}details{margin:12px 0}summary{cursor:pointer;color:#136d64;font-weight:600}input[type=range]{width:100%;padding:0;accent-color:#167971}footer{padding:18px 0;color:#59717e;font-size:12px}#find{flex:1}#mode{max-width:100%}#plan{margin-top:12px;color:#405c69}#rank{font-size:12px}#plants{min-height:120px}.num{color:#10726b;font-weight:700}
+@media(max-width:900px){.cards{grid-template-columns:1fr 1fr}.grid:not(.cards){grid-template-columns:1fr}header{display:block}header p{margin-top:8px}}
+@media(max-width:540px){main{padding:7px}section,article,header{padding:12px}.bar{font-size:11px;grid-template-columns:31% 1fr 30%}.grid{gap:7px}h1{font-size:21px}.row>*{max-width:100%}strong{font-size:17px}label{min-width:45%}}
+</style>
+<main>
+<header><div><b>BIMA &nbsp; / &nbsp; PERSEDIAAN</b><h1>Prioritas evaluasi stok</h1></div><p id="dates"></p></header>
+<div class="row">
+<label>Area<select id="area"></select></label><label>Plant<select id="plant"></select></label><label>Kategori<select id="cat"></select></label><label>Pola GI<select id="pattern"></select></label><button id="reset">Atur ulang</button>
+</div>
+<div id="cards" class="grid cards"></div><div class="note" id="lead"></div>
+<div class="grid">
+<article><h2>Nilai stok menurut pola GI</h2><small>Oranye menunjukkan stok prioritas di dalam saldo. Hijau menunjukkan sisanya.</small><div class="chart" id="mix"></div><small>Klik baris untuk menyaring pola. Panjang batang mengikuti saldo terbesar.</small></article>
+<article><div class="line"><h2>Lokasi dan kategori prioritas</h2><select id="rank"><option value="Plant">Plant</option><option value="Kategori">Kategori</option><option value="Area">Area</option></select></div><div id="plants" class="chart"></div><small id="concentration"></small></article>
+</div>
+<section><div class="line"><h2>Berapa banyak material yang bisa ditinjau?</h2><span id="rangeText" class="num"></span></div>
+<p class="muted">Urutan berdasarkan nilai stok prioritas terbesar per pasangan material dan plant.</p><div class="row"><button onclick="setCap(50)">50 pasangan</button><button onclick="setCap(100)">100 pasangan</button><button onclick="setCap(500)">500 pasangan</button><button onclick="setCap(pool.length)">Semua</button><span id="threshold" class="muted"></span></div>
+<div id="curve" style="margin-top:10px"></div>
+<input id="limit" type="range" min="1" max="10000" value="100" aria-label="Jumlah pasangan yang ditinjau">
+<div class="track"><i id="progress" style="background:#137c73"></i></div><div class="line" style="margin-top:10px"><span id="reach"></span><button id="top">Lihat daftar teratas</button></div></section>
+<section id="detail"><div class="line"><h2>Daftar tindak lanjut</h2><button class="primary" id="download">Unduh CSV terfilter</button></div>
+<div class="row"><select id="mode" aria-label="Jenis tindak lanjut"></select><input id="find" placeholder="Cari kode atau nama material" aria-label="Cari material"></div>
+<p id="plan"></p><div class="scroll"><table><thead><tr><th>Material / deskripsi</th><th>Plant / site</th><th>Pola</th><th>Saldo (Rp)</th><th>Prioritas (Rp)</th><th>&gt;365 hari (Rp)</th><th>Stok</th><th>Keluar neto¹</th><th>Baris 201/202¹</th><th>Plant pembanding</th><th>Tindakan</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="line" style="margin-top:12px"><span id="total"></span><div><button id="prev">Sebelumnya</button> <button id="next">Berikutnya</button></div></div>
+<details><summary>Dasar evaluasi dan keterbatasan</summary><p id="method"></p>
+<p>Nilai prioritas hanya mencakup bagian stok Slow atau Non Moving berumur lebih dari 365 hari, tanpa baris 201/202 setelah periode GI, dan dengan nilai umur yang sesuai saldo per jenis stok dalam toleransi Rp1. Nilai tersebut belum memperhitungkan kebutuhan minimum, fungsi suku cadang kritis, atau rencana pemeliharaan.</p>
+<p>Plant pembanding memakai kode material dan satuan yang sama, berkategori Fast Moving dan memiliki pengeluaran neto positif dalam periode lanjutan. Periksa spesifikasi, ketersediaan lokal, kebutuhan aktual, kepemilikan dan ongkos kirim sebelum memutuskan transfer. Pembanding dicari di semua area.</p></details></section>
+<footer>PT BIMA &nbsp; / &nbsp; Data internal. Perhitungan per pasangan material dan plant menggabungkan jenis persediaan. Nominal tampilan dibulatkan. M = miliar, jt = juta.</footer></main>
+<script>
+const data=__PAYLOAD__, $=id=>document.getElementById(id), fmt=n=>Math.round(n).toLocaleString('id-ID'), money=n=>'Rp'+(Math.abs(n)>=1e9?(n/1e9).toLocaleString('id-ID',{maximumFractionDigits:2})+' M':Math.abs(n)>=1e6?(n/1e6).toLocaleString('id-ID',{maximumFractionDigits:2})+' jt':fmt(n)), pct=(n,t)=>t>0?(100*n/t).toLocaleString('id-ID',{maximumFractionDigits:2})+'%':'n/a',sum=(a,k)=>a.reduce((s,r)=>s+(r[k]||0),0), esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const all=data.rows.map(row=>Object.fromEntries(data.cols.map((k,i)=>[k,row[i]])));
+$('dates').innerHTML='Stok per '+data.cut+'<br>GI '+data.start+' sampai '+data.end+'<br>¹ MB51 '+data.post;
+$('method').textContent='¹ MB51 '+data.post+'. Keluar neto adalah kebalikan tanda jumlah Qty 201 dan 202. Angka ini hanya sinyal terbaru karena MB51 tidak mencocokkan reservasi seperti kertas kerja. '+data.warning;
+const fields={area:'Area',plant:'Plant',cat:'Kategori',pattern:'Pola'}, modes={
+'Evaluasi stok lama':'Cek stok fisik, daftar suku cadang kritis dan rencana pekerjaan sebelum menyetujui pembelian baru.',
+'Bandingkan antarplant':'Hubungi plant pembanding untuk memeriksa kebutuhan dan kompatibilitas. Nilai prioritas adalah saldo lama yang perlu ditinjau, bukan nilai transfer.',
+'Perbarui pola GI':'Ada pengeluaran neto setelah periode GI. Perbarui data GI dengan nomor reservasi sebelum mengubah klasifikasi.',
+'Lengkapi pemetaan':'Cocokkan kode material dan plant dengan Input_MP serta riwayat GI. Jangan langsung masukkan ke Non Moving.',
+'Telusuri reversal':'Periksa dokumen 201 dan pembatalan 202. Pengeluaran neto tidak positif.',
+'Periksa kecukupan':'Bandingkan sisa stok dengan kebutuhan pemeliharaan, waktu pengadaan dan stok minimum.',
+'Pantau kebutuhan':'Periksa rencana pemakaian berikutnya serta umur stok sebelum memesan ulang.',
+'Pantau berkala':'Tinjau kembali frekuensi pada evaluasi bulanan.',
+'Periksa saldo':'Periksa kuantitas dan nilai nol atau negatif pada MB5B.',
+'Rekonsiliasi umur':'Cek saldo, harga dan tanggal perolehan sebelum memakai hasil umur.',
+'Verifikasi periode GI':'Lengkapi riwayat MB51 setelah periode GI untuk menentukan prioritas.',
+'Semua tindakan':'Semua pasangan pada cakupan terpilih, diurutkan berdasarkan nilai prioritas lalu saldo.'};
+let subset=[],pool=[],list=[],page=0,cap=100;
+function options(id,a){let el=$(id),old=el.value;el.replaceChildren();for(let v of a)el.add(new Option(v||'Semua',v));if(a.includes(old))el.value=old}
+function bars(id,group,field){
+ let max=Math.max(1,...group.map(o=>o.val));$(id).replaceChildren();
+ for(let o of group){let btn=document.createElement('button');btn.className='bar';btn.title=o.desc+' • Rp'+fmt(o.val)+' / prioritas Rp'+fmt(o.old);
+ btn.innerHTML='<span>'+esc(o.name)+'</span><div class="track"><i style="background:#cf682f;width:'+100*o.old/max+'%"></i><i style="background:#237c7c;width:'+100*Math.max(0,o.val-o.old)/max+'%"></i></div><b>'+money(o.val)+'</b>';
+ btn.onclick=()=>{if(field==='area')$('plant').value='';$(field).value=$(field).value===o.key?'':o.key;render()};$(id).append(btn)}
+ if(!group.length)$(id).textContent='Tidak ada nilai dalam kelompok ini.'
+}
+function render(){
+ let a=all.filter(r=>!$('area').value||r.Area===$('area').value);
+ options('plant',['',...new Set(a.map(r=>r.Plant).sort())]);
+ subset=a.filter(r=>Object.entries(fields).every(([id,k])=>!$(id).value||r[k]===$(id).value));
+ pool=subset.filter(r=>r.PrioritasRp>0);
+ let total=sum(subset,'Nilai'),old=sum(pool,'PrioritasRp'),other=pool.filter(r=>r.PlantPembanding),missing=subset.filter(r=>r.Pola==='Belum terpetakan');
+ let cards=[['Prioritas evaluasi',money(old),pct(old,total)+' dari saldo'],['Saldo terpilih',money(total),fmt(subset.length)+' pasangan'],['Ada plant pembanding',money(sum(other,'PrioritasRp')),fmt(other.length)+' pasangan prioritas'],['Belum terpetakan',money(sum(missing,'Nilai')),fmt(missing.length)+' pasangan']];
+ $('cards').innerHTML=cards.map(([t,v,u])=>'<article><small>'+t+'</small><strong>'+v+'</strong><small>'+u+'</small></article>').join('');
+ const group=k=>{let m=new Map();for(let r of subset){let v=m.get(r[k])||{key:r[k],name:r[k],desc:k==='Plant'?r.Site:r[k],val:0,old:0};v.val+=r.Nilai;v.old+=r.PrioritasRp;m.set(r[k],v)}return [...m.values()]};
+ let leaders=group('Plant').sort((a,b)=>b.old-a.old),lead=leaders[0];
+ $('lead').textContent=old?'Mulai dari '+lead.key+' ('+lead.desc+'). Nilai prioritasnya '+money(lead.old)+' atau '+pct(lead.old,old)+' dari total prioritas terpilih. Cek kebutuhan pemeliharaan sebelum menyetujui pembelian ulang.':(!subset.length?'Tidak ada hasil. Sesuaikan filter.':data.warning||'Tidak ada stok yang memenuhi kriteria prioritas. Periksa tindakan lain di bawah.');
+ bars('mix',group('Pola').sort((a,b)=>b.val-a.val),'pattern');
+ let k=$('rank').value,gs=group(k).filter(o=>o.old>0).sort((a,b)=>b.old-a.old),first=gs.slice(0,3);
+ bars('plants',gs.slice(0,5).map(o=>({...o,val:o.old,name:k==='Plant'?o.key+' · '+o.desc.replace(/^BIMA Site /,''):o.name})),{Plant:'plant',Area:'area',Kategori:'cat'}[k]);
+ $('concentration').textContent=old?first.length+' kelompok teratas mencakup '+pct(sum(first,'old'),old)+' dari nilai prioritas. Klik batang untuk menyaring.':'';
+ $('limit').max=Math.max(1,pool.length);$('limit').value=Math.min(cap,pool.length)||1;$('limit').disabled=!pool.length;
+ options('mode',Object.keys(modes).filter(k=>k==='Semua tindakan'||k==='Evaluasi stok lama'&&pool.length|| (k==='Bandingkan antarplant'?other.length:subset.some(r=>r.Tindakan===k))));
+ if(pool.length&&!$('mode').value)$('mode').value='Evaluasi stok lama';
+ reach();table()
+}
+function setCap(n){if(!pool.length)return;cap=Math.max(1,Math.min(pool.length,n));$('limit').value=cap;reach();$('mode').value='Evaluasi stok lama';$('find').value='';table(true)}
+function curve(n){
+ let total=sum(pool,'PrioritasRp'),val=0,points=['40,146'],pos=0,mark='',count=0;
+ if(!total){$('curve').innerHTML='';$('threshold').textContent='';return}
+ let step=Math.ceil(pool.length/450);
+ pool.forEach((r,i)=>{
+   val+=r.PrioritasRp;
+   if(!count&&val>=.8*total)count=i+1;
+   let x=40+720*(i+1)/pool.length,y=146-130*val/total;
+   if(i%step===0||i===pool.length-1||i===n-1)points.push(x+','+y);
+   if(i===n-1){pos=x;mark='<path d="M'+x+' 146 V'+y+'" stroke="#b64b19" stroke-width="2"/><circle cx="'+x+'" cy="'+y+'" r="5" fill="#b64b19" stroke="white"/>'}
+ });
+ $('threshold').textContent=fmt(count)+' pasangan terbesar mencakup sedikitnya 80% nilai prioritas.';
+ $('curve').innerHTML='<svg viewBox="0 0 800 172" role="img" aria-label="Persentase kumulatif nilai prioritas dari pasangan terbesar sampai terkecil" style="width:100%;max-height:230px;display:block;font-size:12px;fill:#476276"><path d="M40 16H760 M40 81H760 M40 146H760" stroke="#dce6e8"/><text x="0" y="20">100%</text><text x="7" y="85">50%</text><text x="14" y="149">0%</text><polygon points="'+points.join(' ')+' 760,146" fill="#ccece5" opacity=".8"/><path d="M40 42H760" stroke="#679188" stroke-dasharray="4 4"/><polyline points="'+points.join(' ')+'" stroke="#087c72" stroke-width="2.5" fill="none"/>'+mark+'<text x="40" y="165">0</text><text x="400" y="165" text-anchor="middle">Jumlah pasangan yang ditinjau</text><text x="760" y="165" text-anchor="end">'+fmt(pool.length)+'</text></svg>'
+}
+function reach(){
+ let n=Math.min(pool.length,cap),v=sum(pool.slice(0,n),'PrioritasRp');curve(n);
+ $('rangeText').textContent=fmt(n)+' dari '+fmt(pool.length)+' pasangan';
+ $('reach').textContent=n?money(v)+' atau '+pct(v,sum(pool,'PrioritasRp'))+' dari nilai prioritas.':'Belum ada prioritas untuk ditinjau.';
+ $('progress').style.width=(100*v/(sum(pool,'PrioritasRp')||1))+'%';$('top').disabled=!n
+}
+function table(top=false){
+ page=0;let mode=$('mode').value,q=$('find').value.trim().toLowerCase();
+ list=top?pool.slice(0,cap):subset.filter(r=>(mode==='Semua tindakan'||(mode==='Bandingkan antarplant'?r.PlantPembanding:r.Tindakan===mode))&&(r.Material+' '+r.Nama).toLowerCase().includes(q));
+ $('plan').textContent=(top?'Pilihan teratas sesuai kapasitas. ':'')+modes[mode];draw()
+}
+function draw(){
+ $('rows').innerHTML=list.slice(page*20,page*20+20).map(r=>'<tr><td>'+esc(r.Material)+'<small title="'+esc(r.Nama)+'">'+esc(r.Nama)+'</small></td><td>'+esc(r.Plant)+'<small>'+esc(r.Site)+'</small></td><td>'+esc(r.Pola)+'</td><td>'+fmt(r.Nilai)+'</td><td><em>'+fmt(r.PrioritasRp)+'</em></td><td>'+(r.Lama==null?'Cek umur':fmt(r.Lama))+'</td><td>'+r.Qty.toLocaleString('id-ID')+' '+esc(r.Unit)+'</td><td>'+(data.warning&&!r.BarisGI?'n/a':r.NetKeluar.toLocaleString('id-ID'))+'</td><td>'+r.BarisGI+'</td><td>'+esc(r.PlantPembanding||'Tidak ada')+'</td><td>'+esc(r.Tindakan)+'</td></tr>').join('');
+ $('prev').disabled=page===0;$('next').disabled=(page+1)*20>=list.length;$('download').disabled=!list.length;
+ $('total').textContent=fmt(list.length)+' pasangan • Saldo '+money(sum(list,'Nilai'))+' • Prioritas '+money(sum(list,'PrioritasRp'))+' • Hal. '+(page+1)+'/'+Math.max(1,Math.ceil(list.length/20));
+ document.querySelector('.scroll').scrollTop=0
+}
+for(let [id,k] of Object.entries(fields)){options(id,['',...new Set(all.map(r=>r[k]).sort())]);$(id).onchange=()=>{if(id==='area')$('plant').value='';render()}}
+$('rank').onchange=render;$('mode').onchange=()=>table();$('find').oninput=()=>table();
+$('limit').oninput=()=>{cap=+$('limit').value;reach();table()};
+$('top').onclick=()=>{$('find').value='';$('mode').value='Evaluasi stok lama';table(true);$('detail').scrollIntoView({behavior:'smooth'})};
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+$('reset').onclick=()=>{for(let id of Object.keys(fields))$(id).value='';$('find').value='';$('mode').value='Evaluasi stok lama';$('rank').value='Plant';cap=100;render()};
+$('download').onclick=()=>{
+ const cell=v=>'"'+(typeof v==='string'&&/^[=+@-]/.test(v)?"'":"")+String(v??'').replaceAll('"','""')+'"';
+ let csv=[data.cols.concat(['PosisiStok','AkhirGI','PeriodeMB51']),...list.map(r=>data.cols.map(c=>r[c]).concat([data.cut,data.end,data.post]))].map(row=>row.map(cell).join(';')).join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download='Evaluasi_BIMA.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1500)
+};render()
+</script></html>
+"""
+    return template.replace("__PAYLOAD__",json.dumps(payload,ensure_ascii=False,separators=(",",":")).replace("<",r"<"))
+
+
+def panel_evaluasi(r, cut):
+    if "Evaluasi stok" not in r:
+        st.info("Unggah file BIMA dengan Input_GI, Input_MP dan Input_ParamGI untuk evaluasi stok.")
+        return
+    import streamlit.components.v1 as components
+    page = dasbor_evaluasi(r,cut)
+    st.download_button("Unduh dasbor interaktif untuk penggunaan internal",page.encode("utf-8"),
+                       f"Evaluasi_BIMA_{cut}.html",mime="text/html")
+    st.caption("File HTML memuat seluruh data evaluasi. Gunakan CSV di dalam dasbor untuk mengambil hasil filter saja. Rekap plant dan detail lengkap tersedia di menu Unduh.")
+    components.html(page,height=1350,scrolling=True)
+
+
 def panel_pola(r, cut):
     if "FSN" not in r:
         st.info("Untuk menghitung pola pergerakan, unggah file gabungan berisi Input_GI, Input_MP dan Input_ParamGI.")
@@ -1548,7 +1756,7 @@ def main():
         html(
             '<div class="mast"><strong>BIMA</strong><span>Manajemen persediaan</span><small>'
             + ("Simulasi · " if ss.get("sim") else "")
-            + (periode(ss.cut) if ready else "Laporan bulanan · v3.2")
+            + (periode(ss.cut) if ready else "Laporan bulanan · v3.3")
             + "</small></div>"
         )
     if not ready:
@@ -1624,6 +1832,7 @@ def main():
     last = r["Mutasi bulanan"].iloc[-1]
     ops = {
         "Ringkasan": ["Mutasi bulanan", "Dashboard", "Mingguan sumber", "Minimum"],
+        "Evaluasi Stok": [],
         "Pivot Persediaan": [],
         "Pola Pergerakan": [],
         "Stok dan mutasi": [
@@ -1650,7 +1859,7 @@ def main():
     icons = dict(
         zip(
             ops,
-            "space_dashboard pivot_table_chart timeline swap_vert history track_changes inventory_2 fact_check edit_note download".split(),
+            "space_dashboard insights pivot_table_chart timeline swap_vert history track_changes inventory_2 fact_check edit_note download".split(),
         )
     )
     with st.sidebar:
@@ -1709,6 +1918,9 @@ def main():
         ),
         ("Nonpenyelenggara", r["Non area"].Jumlah.sum(), "Saldo akhir periode"),
     ]
+    if nav == "Evaluasi Stok":
+        panel_evaluasi(r, cut)
+        return
     if nav == "Pola Pergerakan":
         panel_pola(r, cut)
         return

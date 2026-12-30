@@ -1432,6 +1432,164 @@ def komposisi(s):
     )
 
 
+
+def grafik_3d(inv,cut,r=None):
+    """Hanya kirim nilai agregat ke grafik, tanpa memuat pustaka dari internet."""
+    import json
+    views = {}
+    def seri(key,title,df,col,amount="Nilai",caption="Total saldo",note="",order=None):
+        if df.empty:
+            return
+        x=df[["Area",col,amount]].copy() if col!="Area" else df[["Area",amount]].copy()
+        x["Kelompok"]=x[col].fillna("").astype(str).str.strip().replace("", "Belum dipetakan")
+        x["Area"]=x["Area"].fillna("").astype(str).str.strip().replace("", "Belum dipetakan")
+        data=x.groupby(["Area","Kelompok"],as_index=False)[amount].sum()
+        views[key]=dict(title=title,caption=caption,note=note,order=order,
+                        data=json.loads(data.to_json(orient="values",force_ascii=False)))
+    seri("Area","Persediaan per area",inv,"Area",order=sorted(inv.Area.fillna("").unique()))
+    seri("Gudang","Persediaan per gudang",inv,"Gudang",note="Urutan saldo terbesar. Skala tetap sama di setiap halaman.")
+    seri("Kategori","Persediaan per kategori",inv,"Kategori")
+    if r is not None:
+        seri("Umur","Umur persediaan",r["Umur site"],"Umur","Jumlah","Nilai berdasarkan umur",
+             "Mengikuti lokasi pada riwayat mutasi.",UMUR+["Belum diketahui"])
+        if "Evaluasi stok" in r:
+            e=r["Evaluasi stok"]
+            akhir=r["Parameter GI"].Akhir.iloc[0]
+            seri("FSMN","Nilai stok menurut pola GI",e,"Pola",note=f"Periode GI sampai {akhir:%d/%m/%Y}.",order=POLA+["Belum terpetakan"])
+            seri("Prioritas","Prioritas evaluasi per plant",e,"Plant","PrioritasRp","Total prioritas evaluasi",
+                 "Stok lama S/N yang memenuhi kriteria di menu Evaluasi Stok.")
+    obj=dict(date=cut.strftime("%d.%m.%Y"),scope="Semua area" if r is not None else "Area dalam pivot",views=views)
+    template=r"""<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIMA | Visualisasi persediaan 3D</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;color:#f1f8ff;font-variant-numeric:tabular-nums;background:#eef4f7}
+main{max-width:1360px;margin:auto;border-radius:20px;overflow:hidden;background:radial-gradient(ellipse at 17% 35%,#103650 0,transparent 58%),#091e31;box-shadow:0 15px 40px #12334d1a}
+header,footer,.flex,.tools,nav,.pair{display:flex;align-items:center;gap:10px}header,footer,.pair{justify-content:space-between}header{padding:21px 24px 15px;flex-wrap:wrap}.logo{display:flex;align-items:center;gap:12px}h1{font-size:22px;letter-spacing:-.6px;font-weight:650;margin:0}small,#note,.sub{color:#b1c8db;font-size:12px}.label{font-size:10px;font-weight:700;letter-spacing:1.65px;color:#76e6d1}.tools{flex-wrap:wrap}button,select{font:inherit;font-size:12px;color:#d6e6f0;background:#13344e;border:1px solid #31516a;border-radius:9px;padding:8px 12px;cursor:pointer}select{max-width:100%;color:white}button:hover,select:hover{border-color:#68dbc7}button:focus-visible,select:focus-visible{outline:2px solid #ffcf88}button:disabled{opacity:.45;cursor:default}nav{flex-wrap:wrap;padding:0 24px 15px;gap:5px;border-bottom:1px solid #ffffff1c}nav button{background:transparent;border-color:transparent;color:#b6cddd;font-weight:600}button[aria-pressed=true]{background:#93f1da;color:#0b3540;border-color:#93f1da}#layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,30%)}#scene{position:relative;min-width:0;padding:18px 12px 0}.stat{padding:0 12px;display:flex;justify-content:space-between;align-items:center;gap:10px}#total{font-size:clamp(21px,2.6vw,31px);font-weight:650;letter-spacing:-.9px}#unit{color:#b8d1df;font-size:12px}canvas{display:block;width:100%;height:325px;touch-action:pan-y;cursor:grab}canvas:active{cursor:grabbing}
+aside{min-width:0;border-left:1px solid #ffffff19;background:#03152740;padding:21px 17px}.focus{font-size:16px;font-weight:650;margin-top:7px;overflow-wrap:anywhere}.amount{font-size:clamp(16px,1.6vw,21px);font-weight:650;color:#96f0df;margin:4px 0}.share{font-size:12px;color:#bbcde0;margin-bottom:15px}
+#list{max-height:254px;overflow-y:auto;scrollbar-color:#45758b transparent;scrollbar-width:thin}#list button{display:block;width:100%;background:transparent;text-align:left;border:1px solid transparent;padding:8px;color:#c1d5e3}#list button:hover,#list button.active{background:#ffffff0c;border-color:#ffffff30;color:white}.pair span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.pair b{font-weight:550;white-space:nowrap}.rail{height:4px;border-radius:3px;margin-top:7px;background:#294058;overflow:hidden}.rail i{display:block;height:100%}footer{border-top:1px solid #ffffff18;padding:14px 23px;flex-wrap:wrap}#note{flex:1;min-width:210px}.flex{gap:6px}.flex button{padding:7px 10px}#pos{font-size:11px;color:#c5d8ed}#pages[hidden]{display:none}#pages{justify-content:center;margin:0 auto 9px}
+@media(min-width:1380px){body{padding:24px}}@media(max-width:760px){#layout{grid-template-columns:1fr}header,aside,footer{padding:14px}nav{padding:0 10px 12px;gap:2px}nav button{padding:6px 9px}.tools{gap:6px}#scene{padding:13px 3px 0}aside{border-left:0;border-top:1px solid #ffffff22}canvas{height:270px}#list{max-height:182px}.share{margin-bottom:5px}#unit{font-size:10px}h1{font-size:18px}#note{flex-basis:100%}#total{font-size:21px}}
+</style></head><body><main>
+<header><div class="logo"><svg width="36" height="40" viewBox="0 0 36 40" aria-hidden="true"><path fill="#86efdc" d="M18 1L35 10 18 19 1 10Z"/><path fill="#19b8ac" d="M1 13L16 21V39L1 30Z"/><path fill="#4b9acb" d="M20 21L35 13V30L20 39Z"/></svg><div><div class="label" id="date"></div><h1>Persediaan per area</h1></div></div>
+<div class="tools"><select id="filter" aria-label="Filter area"></select><button id="motion">Jeda animasi</button><button id="reset">Atur ulang</button></div></header>
+<nav aria-label="Dimensi persediaan"></nav>
+<div id="layout"><div id="scene"><div class="stat"><div><small id="totalLabel">Total saldo</small><div id="total"></div></div><div id="unit"></div></div>
+<canvas aria-label="Grafik batang 3D. Geser untuk memutar. Gunakan daftar untuk memilih nilai." role="img"></canvas>
+<div id="pages" class="flex" hidden><button id="prev" aria-label="Sebelumnya">‹</button><span id="pos"></span><button id="next" aria-label="Berikutnya">›</button></div></div>
+<aside><div class="label">RINCIAN PILIHAN</div><div class="focus" id="focus"></div><div class="amount" id="amount"></div><div class="share" id="share"></div><div id="list"></div></aside></div>
+<footer><div id="note"></div><div class="flex"><button id="flat" aria-pressed="false">Tampak depan</button><button id="replay">Putar ulang</button></div></footer>
+</main><script>
+const cfg=__DATA__, $=x=>document.getElementById(x), cv=document.querySelector('canvas'),ctx=cv.getContext('2d');
+const fmt=(n,k=2)=>n.toLocaleString('id-ID',{maximumFractionDigits:k}),rp=n=>'Rp'+fmt(n), abbr=n=>Math.abs(n)>=1e9?fmt(n/1e9)+' M':Math.abs(n)>=1e6?fmt(n/1e6)+' jt':Math.abs(n)>=1e3?fmt(n/1e3)+' rb':fmt(n);
+const colors=['#20d7be','#58a6ff','#a495ff','#ffb762','#f885af','#6bdeef'];
+let mode=0,all=[],rows=[],offset=0,selected=0,total=0,w,h,depth=0.30,drag=null,flat=false,disabled=matchMedia('(prefers-reduced-motion: reduce)').matches,run=!disabled,start=performance.now(),clock=0,previous=start,frame=0,zone=[],pageSize=6;
+$('date').textContent='BIMA   /   '+cfg.date;
+const opts=Object.keys(cfg.views);
+let areas=[...new Set(Object.values(cfg.views).flatMap(v=>v.data.map(r=>r[0])))].sort();
+$('filter').add(new Option(cfg.scope,''));
+areas.forEach(v=>$('filter').add(new Option(v,v)));
+$('filter').hidden=areas.length<2;
+opts.forEach((s,i)=>{let b=document.createElement('button');b.textContent=s;b.onclick=()=>{mode=i;refresh()};document.querySelector('nav').append(b)});
+function refresh(){
+ const opt=opts[mode],v=cfg.views[opt],mapping=new Map();
+ document.querySelector('h1').textContent=v.title;
+ document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));
+ for(let [area,label,num] of v.data){
+  if($('filter').value&&$('filter').value!==area)continue;
+  mapping.set(label,(mapping.get(label)||0)+num)
+ }
+ all=[...mapping].map(([name,value])=>({name,value}));
+ all.sort(v.order?(a,b)=>v.order.indexOf(a.name)-v.order.indexOf(b.name):(a,b)=>b.value-a.value);
+ total=all.reduce((s,a)=>s+a.value,0);$('total').textContent=rp(total);$('totalLabel').textContent=v.caption;
+ $('note').textContent=v.note+' Geser grafik untuk memutar. Pilih batang untuk melihat nominal.';
+ $('unit').textContent='M = miliar · jt = juta';
+ offset=0;page()
+}
+function page(){
+ rows=all.slice(offset,offset+pageSize);$('pages').hidden=all.length<=pageSize;
+ $('pos').textContent=(offset+1)+'–'+(offset+rows.length)+' dari '+all.length;
+ $('prev').disabled=offset===0;$('next').disabled=offset+rows.length>=all.length;
+ $('list').replaceChildren();
+ rows.forEach((item,i)=>{
+ let b=document.createElement('button'),line=document.createElement('div'),name=document.createElement('span'),val=document.createElement('b'),rail=document.createElement('div'),fill=document.createElement('i');
+ line.className='pair';name.textContent=item.name;val.textContent=abbr(item.value);b.title=item.name+' • '+rp(item.value);
+ line.append(name,val);rail.className='rail';fill.style.background=colors[i];fill.style.width=100*Math.abs(item.value)/Math.max(1,...all.map(d=>Math.abs(d.value)))+'%';
+ rail.append(fill);b.append(line,rail);b.onclick=()=>choose(i);$('list').append(b)
+ });choose(rows.reduce((j,d,i)=>d.value>rows[j].value?i:j,0));animate()
+}
+function choose(i){
+ selected=i;let d=rows[i];$('focus').textContent=d?d.name:'Data tidak tersedia';$('amount').textContent=d?rp(d.value):'';
+ $('share').textContent=d&&total>0?fmt(d.value/total*100)+'% dari total terpilih':'';
+ Array.from($('list').children).forEach((b,j)=>{b.classList.toggle('active',i===j);b.setAttribute('aria-pressed',i===j)});draw()
+}
+function poly(points,fill,stroke){
+ ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.stroke()}
+}
+function line(a,b,color){ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.strokeStyle=color;ctx.stroke()}
+function label(t,x,y,color,font,max){ctx.fillStyle=color;ctx.font=font;ctx.textAlign='center';ctx.fillText(t,x,y,max)}
+function draw(){
+ if(!w||!h)return;
+ ctx.clearRect(0,0,w,h);zone=[];if(!rows.length)return;
+ const prog=run?1-(1-Math.min(1,Math.max(0,performance.now()-start)/1050))**3:1;
+ const yaw=flat?0:depth+(run&&!drag?Math.sin(clock*.00062)*.075:0),pitch=flat?0:.235;
+ const n=rows.length,step=Math.min(195,(w-32)/n),bw=Math.min(85,step*.53),thick=bw*.8;
+ const width=step*n,cos=Math.cos(yaw),sin=Math.sin(yaw),base=h-48-Math.abs(width*sin*pitch)/2;
+ const hi=Math.max(0,...all.map(d=>d.value)),lo=Math.min(0,...all.map(d=>d.value)),scale=(h-106-Math.abs(width*sin*pitch))/Math.max(hi-lo,1);
+ const proj=(x,y,z)=>[w/2+x*cos+z*sin,base-(y-lo)*scale+(x*sin-z*cos)*pitch];
+ const left=-width/2,right=width/2;
+ poly([proj(left,0,-thick),proj(right,0,-thick),proj(right,0,thick),proj(left,0,thick)],'#19608033','#70c6eb33');
+ for(let i=0;i<=n;i++)line(proj(left+step*i,0,-thick),proj(left+step*i,0,thick),'#a3d7ff30');
+ for(let i=0;i<=4;i++)line(proj(left,0,(i/2-1)*thick),proj(right,0,(i/2-1)*thick),'#99d5ff24');
+ for(let i=1;i<=4;i++)line(proj(left,hi*i/4,thick),proj(right,hi*i/4,thick),'#91c8e016');
+ const indices=rows.map((d,i)=>i);if(yaw<0)indices.reverse();
+ for(let i of indices){
+ let x=left+(i+.5)*step,d=rows[i],col=colors[i],v=d.value*prog;
+ let rect=y=>[proj(x-bw/2,y,-thick/2),proj(x+bw/2,y,-thick/2),proj(x+bw/2,y,thick/2),proj(x-bw/2,y,thick/2)];
+ let b=rect(0),t=rect(v),mid=proj(x,0,0),top=proj(x,v,0),sel=selected===i;
+ const g=ctx.createLinearGradient(mid[0],mid[1],top[0],top[1]-1);
+ g.addColorStop(0,col+'48');g.addColorStop(.65,col+'c0');g.addColorStop(1,col);
+ if(sel){ctx.shadowColor=col+'80';ctx.shadowBlur=19}
+ poly([b[0],b[1],t[1],t[0]],g,col+'94');ctx.shadowBlur=0;
+ const [j,k]=yaw>=0?[1,2]:[0,3];
+ poly([b[j],b[k],t[k],t[j]],col+'8f',col+'c9');
+ poly([b[j],b[k],t[k],t[j]],'#03243a55');
+ if(!flat){let cap=v>=0?t:b;poly(cap,col,'#ffffffae');poly(cap,'#ffffff37')}
+ line(t[0],t[1],'#ffffff9f');
+ const px=mid[0],mw=step*cos-4,fs=Math.min(15,Math.max(10,step*.114));
+ label(abbr(d.value),px,Math.min(...t.map(a=>a[1]),...b.map(a=>a[1]))-10,sel?'#fff':'#d8eafa','bold '+fs+'px system-ui',mw);
+ let name=d.name.replace(/-AREA [1-4]$/,'').replace('Sparepart ','').replace('Consumable Part ','').replace('Tools Tools','Tools');
+ if(name.length>Math.floor(mw/7))name=name.slice(0,Math.max(4,Math.floor(mw/7)-1))+'…';
+ label(name,px,Math.max(...b.map(a=>a[1]),...t.map(a=>a[1]))+22,sel?col:'#cbe0ee','600 12px system-ui',mw);
+ zone.push([px,i,Math.min(mid[1],top[1])-35,Math.max(mid[1],top[1])+36,mw/2])
+ }
+}
+function loop(t){clock+=Math.min(45,t-previous);previous=t;draw();if(run&&!flat)frame=requestAnimationFrame(loop)}
+function animate(){cancelAnimationFrame(frame);start=performance.now()-(flat?1300:0);$('motion').textContent=run?'Jeda animasi':'Aktifkan animasi';$('motion').disabled=flat;$('flat').setAttribute('aria-pressed',flat);loop(performance.now())}
+$('filter').onchange=refresh;$('prev').onclick=()=>{offset-=pageSize;page()};$('next').onclick=()=>{offset+=pageSize;page()};
+$('flat').onclick=()=>{flat=!flat;animate()};$('motion').onclick=()=>{if(run)depth+=Math.sin(clock*.00062)*.075;clock=0;run=!run;animate();start-=1200};
+$('replay').onclick=()=>{flat=false;run=true;clock=0;animate()};
+$('reset').onclick=()=>{mode=0;$('filter').value='';depth=.30;flat=false;run=!disabled;refresh()};
+cv.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,d:depth,held:true};cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag||flat)return;depth=Math.min(.68,Math.max(-.68,drag.d+(e.clientX-drag.x)*.005));draw()};
+cv.onpointerup=e=>{if(drag&&Math.abs(e.clientX-drag.x)<6){let r=cv.getBoundingClientRect(),hit=zone.find(([x,i,y1,y2,m])=>Math.abs(e.clientX-r.left-x)<=m&&e.clientY-r.top>=y1&&e.clientY-r.top<=y2);if(hit)choose(hit[1])}drag=null};
+cv.onpointercancel=()=>drag=null;
+function resize(){w=cv.clientWidth;h=cv.clientHeight;const ratio=Math.min(2,devicePixelRatio||1);cv.width=w*ratio;cv.height=h*ratio;ctx.setTransform(ratio,0,0,ratio,0,0);let cap=w<430?4:6;if(pageSize!==cap){pageSize=cap;offset=0;page()}else draw()}
+new ResizeObserver(resize).observe(cv);refresh();resize()
+</script></body></html>
+"""
+    return template.replace("__DATA__",json.dumps(obj,ensure_ascii=False,separators=(",",":")).replace("<",r"\u003c"))
+
+
+def tampil_3d(inv,cut,r=None):
+    import streamlit.components.v1 as components
+    html3d=grafik_3d(inv,cut,r)
+    components.html(html3d,height=700,scrolling=True)
+    if r is not None:
+        st.download_button("Unduh visualisasi 3D interaktif",html3d.encode("utf-8"),f"BIMA_3D_{cut}.html",mime="text/html")
+        st.caption("File HTML memuat semua area dalam laporan. Filter di grafik hanya mengubah tampilan.")
+    else:
+        st.caption("Grafik mengikuti filter pivot di atas. Pilihan di dalam grafik hanya mengubah grafik.")
+
+
 def pivot(inv, cut):
     d = inv[["Gudang", "Area", "Kategori", "Nilai"]].copy()
     missing = "Belum dipetakan"
@@ -1453,6 +1611,8 @@ def pivot(inv, cut):
         st.warning(
             "Ada baris tanpa pemetaan. Nilainya tetap masuk dalam total. Periksa Plant dan Master Material."
         )
+    if st.toggle("Visualisasi 3D", value=True, key="grafik3dpivot"):
+        tampil_3d(d,cut)
     s = d.groupby("Area").Nilai.sum()
     g = d.groupby("Gudang").Nilai.sum()
     l, h = dua()
@@ -1680,7 +1840,7 @@ $('download').onclick=()=>{
 };render()
 </script></html>
 """
-    return template.replace("__PAYLOAD__",json.dumps(payload,ensure_ascii=False,separators=(",",":")).replace("<",r"<"))
+    return template.replace("__PAYLOAD__",json.dumps(payload,ensure_ascii=False,separators=(",",":")).replace("<",r"\u003c"))
 
 
 def panel_evaluasi(r, cut):
@@ -1756,7 +1916,7 @@ def main():
         html(
             '<div class="mast"><strong>BIMA</strong><span>Manajemen persediaan</span><small>'
             + ("Simulasi · " if ss.get("sim") else "")
-            + (periode(ss.cut) if ready else "Laporan bulanan · v3.3")
+            + (periode(ss.cut) if ready else "Laporan bulanan · v3.4")
             + "</small></div>"
         )
     if not ready:
@@ -1832,6 +1992,7 @@ def main():
     last = r["Mutasi bulanan"].iloc[-1]
     ops = {
         "Ringkasan": ["Mutasi bulanan", "Dashboard", "Mingguan sumber", "Minimum"],
+        "Visualisasi 3D": [],
         "Evaluasi Stok": [],
         "Pivot Persediaan": [],
         "Pola Pergerakan": [],
@@ -1859,7 +2020,7 @@ def main():
     icons = dict(
         zip(
             ops,
-            "space_dashboard insights pivot_table_chart timeline swap_vert history track_changes inventory_2 fact_check edit_note download".split(),
+            "space_dashboard view_in_ar insights pivot_table_chart timeline swap_vert history track_changes inventory_2 fact_check edit_note download".split(),
         )
     )
     with st.sidebar:
@@ -1918,6 +2079,9 @@ def main():
         ),
         ("Nonpenyelenggara", r["Non area"].Jumlah.sum(), "Saldo akhir periode"),
     ]
+    if nav == "Visualisasi 3D":
+        tampil_3d(r["Inventory"],cut,r)
+        return
     if nav == "Evaluasi Stok":
         panel_evaluasi(r, cut)
         return

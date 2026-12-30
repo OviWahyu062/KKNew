@@ -1433,7 +1433,7 @@ def komposisi(s):
 
 
 
-def grafik_3d(inv,cut,r=None):
+def grafik_3d(inv,cut,r=None,pelabuhan=True):
     """Hanya kirim nilai agregat ke grafik, tanpa memuat pustaka dari internet."""
     import json
     views = {}
@@ -1459,7 +1459,206 @@ def grafik_3d(inv,cut,r=None):
             seri("Prioritas","Prioritas evaluasi per plant",e,"Plant","PrioritasRp","Total prioritas evaluasi",
                  "Stok lama S/N yang memenuhi kriteria di menu Evaluasi Stok.")
     obj=dict(date=cut.strftime("%d.%m.%Y"),scope="Semua area" if r is not None else "Area dalam pivot",views=views)
-    template=r"""<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    if pelabuhan:
+        template=r"""<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIMA | Visualisasi persediaan 3D</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;color:#f1f8ff;font-variant-numeric:tabular-nums;background:#eef4f7}
+main{max-width:1360px;margin:auto;border-radius:20px;overflow:hidden;background:radial-gradient(ellipse at 17% 35%,#103650 0,transparent 58%),#091e31;box-shadow:0 15px 40px #12334d1a}
+header,footer,.flex,.tools,nav,.pair{display:flex;align-items:center;gap:10px}header,footer,.pair{justify-content:space-between}header{padding:21px 24px 15px;flex-wrap:wrap}.logo{display:flex;align-items:center;gap:12px}h1{font-size:22px;letter-spacing:-.6px;font-weight:650;margin:0}small,#note,.sub{color:#b1c8db;font-size:12px}.label{font-size:10px;font-weight:700;letter-spacing:1.65px;color:#76e6d1}.tools{flex-wrap:wrap}button,select{font:inherit;font-size:12px;color:#d6e6f0;background:#13344e;border:1px solid #31516a;border-radius:9px;padding:8px 12px;cursor:pointer}select{max-width:100%;color:white}button:hover,select:hover{border-color:#68dbc7}button:focus-visible,select:focus-visible{outline:2px solid #ffcf88}button:disabled{opacity:.45;cursor:default}nav{flex-wrap:wrap;padding:0 24px 15px;gap:5px;border-bottom:1px solid #ffffff1c}nav button{background:transparent;border-color:transparent;color:#b6cddd;font-weight:600}button[aria-pressed=true]{background:#93f1da;color:#0b3540;border-color:#93f1da}#layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,30%)}#scene{position:relative;min-width:0;padding:18px 12px 0}.stat{padding:0 12px;display:flex;justify-content:space-between;align-items:center;gap:10px}#total{font-size:clamp(21px,2.6vw,31px);font-weight:650;letter-spacing:-.9px}#unit{color:#b8d1df;font-size:12px}canvas{display:block;width:100%;height:325px;touch-action:pan-y;cursor:grab}canvas:active{cursor:grabbing}
+aside{min-width:0;border-left:1px solid #ffffff19;background:#03152740;padding:21px 17px}.focus{font-size:16px;font-weight:650;margin-top:7px;overflow-wrap:anywhere}.amount{font-size:clamp(16px,1.6vw,21px);font-weight:650;color:#96f0df;margin:4px 0}.share{font-size:12px;color:#bbcde0;margin-bottom:15px}
+#list{max-height:254px;overflow-y:auto;scrollbar-color:#45758b transparent;scrollbar-width:thin}#list button{display:block;width:100%;background:transparent;text-align:left;border:1px solid transparent;padding:8px;color:#c1d5e3}#list button:hover,#list button.active{background:#ffffff0c;border-color:#ffffff30;color:white}.pair span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.pair b{font-weight:550;white-space:nowrap}.rail{height:4px;border-radius:3px;margin-top:7px;background:#294058;overflow:hidden}.rail i{display:block;height:100%}footer{border-top:1px solid #ffffff18;padding:14px 23px;flex-wrap:wrap}#note{flex:1;min-width:210px}.flex{gap:6px}.flex button{padding:7px 10px}#pos{font-size:11px;color:#c5d8ed}#pages[hidden]{display:none}#pages{justify-content:center;margin:0 auto 9px}
+@media(min-width:1380px){body{padding:24px}}@media(max-width:760px){#layout{grid-template-columns:1fr}header,aside,footer{padding:14px}nav{padding:0 10px 12px;gap:2px}nav button{padding:6px 9px}.tools{gap:6px}#scene{padding:13px 3px 0}aside{border-left:0;border-top:1px solid #ffffff22}canvas{height:270px}#list{max-height:182px}.share{margin-bottom:5px}#unit{font-size:10px}h1{font-size:18px}#note{flex-basis:100%}#total{font-size:21px}}
+body{background:#eff5f8;color:#12354e}main{background:white;border:1px solid #d1e1e9;border-radius:16px;max-width:1220px}
+header{padding:14px 19px 9px}.label,.amount{color:#007a78}h1{font-size:20px}
+button,select,nav button{color:#244761;background:white;border-color:#d4e2e9}button:hover,select:hover{background:#e8f6fa}
+nav{padding:6px 16px 12px;border-color:#dce7ec}nav button{border-color:transparent}button[aria-pressed=true]{background:#075978;color:white;border-color:#075978}
+#scene{padding:0;background:#e5f4fa;display:flex;flex-direction:column;justify-content:center}
+.stat{padding:10px 20px;background:#f2fafc}#total{font-size:23px}
+small,#note,.share,#unit,#pos{color:#466375}#unit{max-width:48%;text-align:right}
+canvas{height:auto;aspect-ratio:1.73;display:block}aside{background:#fff;border-left:1px solid #dae5ee}
+#list{max-height:320px}#list button{color:#193951}#list button.active,#list button:hover{background:#eaf7f9;color:#163c56;border-color:#cce5ef}.rail{background:#e5eef2}
+footer{border-color:#dce7ec;padding:11px 18px}#pages{margin:6px auto}
+@media(max-width:760px){.stat{padding:10px}#total{font-size:17px}#unit{font-size:10px}aside{padding:12px}#list{max-height:200px}nav{padding:3px 8px 9px}#layout{display:block}header{padding:12px}}
+</style></head><body><main>
+<header><div class="logo"><svg width="36" height="40" viewBox="0 0 36 40" aria-hidden="true"><path fill="#86efdc" d="M18 1L35 10 18 19 1 10Z"/><path fill="#19b8ac" d="M1 13L16 21V39L1 30Z"/><path fill="#4b9acb" d="M20 21L35 13V30L20 39Z"/></svg><div><div class="label" id="date"></div><h1>Persediaan per area</h1></div></div>
+<div class="tools"><select id="filter" aria-label="Filter area"></select><button id="motion">Jeda animasi</button><button id="reset">Atur ulang</button></div></header>
+<nav aria-label="Dimensi persediaan"></nav>
+<div id="layout"><div id="scene"><div class="stat"><div><small id="totalLabel">Total saldo</small><div id="total"></div></div><div id="unit"></div></div>
+<canvas aria-label="Miniatur pelabuhan 3D. Geser untuk memutar. Gunakan daftar untuk memilih nilai." role="img"></canvas>
+<div id="pages" class="flex" hidden><button id="prev" aria-label="Sebelumnya">‹</button><span id="pos"></span><button id="next" aria-label="Berikutnya">›</button></div></div>
+<aside><div class="label">RINCIAN PILIHAN</div><div class="focus" id="focus"></div><div class="amount" id="amount"></div><div class="share" id="share"></div><div id="list"></div></aside></div>
+<footer><div id="note"></div><div class="flex"><button id="flat" aria-pressed="false">Sudut atas</button><button id="replay">Putar ulang</button></div></footer>
+</main><script>
+const cfg=__DATA__, $=x=>document.getElementById(x), cv=document.querySelector('canvas'),ctx=cv.getContext('2d');
+const fmt=(n,k=2)=>n.toLocaleString('id-ID',{maximumFractionDigits:k}),rp=n=>'Rp'+fmt(n), abbr=n=>Math.abs(n)>=1e9?fmt(n/1e9)+' M':Math.abs(n)>=1e6?fmt(n/1e6)+' jt':Math.abs(n)>=1e3?fmt(n/1e3)+' rb':fmt(n);
+const colors=['#009f91','#2278ca','#6556c5','#ef8222','#d24061','#1589a6'];
+let mode=0,all=[],rows=[],offset=0,selected=0,total=0,w,h,depth=.12,drag=null,flat=false,disabled=matchMedia('(prefers-reduced-motion: reduce)').matches,run=!disabled,start=performance.now(),clock=0,previous=start,frame=0,zone=[],pageSize=6;
+$('date').textContent='BIMA   /   '+cfg.date;
+const opts=Object.keys(cfg.views);
+let areas=[...new Set(Object.values(cfg.views).flatMap(v=>v.data.map(r=>r[0])))].sort();
+$('filter').add(new Option(cfg.scope,''));
+areas.forEach(v=>$('filter').add(new Option(v,v)));
+$('filter').hidden=areas.length<2;
+opts.forEach((s,i)=>{let b=document.createElement('button');b.textContent=s;b.onclick=()=>{mode=i;refresh()};document.querySelector('nav').append(b)});
+function refresh(){
+ const opt=opts[mode],v=cfg.views[opt],mapping=new Map();
+ document.querySelector('h1').textContent=v.title;
+ document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));
+ for(let [area,label,num] of v.data){
+  if($('filter').value&&$('filter').value!==area)continue;
+  mapping.set(label,(mapping.get(label)||0)+num)
+ }
+ all=[...mapping].map(([name,value])=>({name,value}));
+ all.sort(v.order?(a,b)=>v.order.indexOf(a.name)-v.order.indexOf(b.name):(a,b)=>b.value-a.value);
+ total=all.reduce((s,a)=>s+a.value,0);$('total').textContent=rp(total);$('totalLabel').textContent=v.caption;
+ $('note').textContent='Pilih zona untuk melihat saldo. Gerak kapal, crane, dan truk hanya ilustrasi. '+v.note;
+ $('unit').textContent='Jumlah peti menggambarkan besar nilai relatif, bukan unit fisik. M = miliar · jt = juta';
+ offset=0;page()
+}
+function page(){
+ rows=all.slice(offset,offset+pageSize);$('pages').hidden=all.length<=pageSize;
+ $('pos').textContent=(offset+1)+'–'+(offset+rows.length)+' dari '+all.length;
+ $('prev').disabled=offset===0;$('next').disabled=offset+rows.length>=all.length;
+ $('list').replaceChildren();
+ rows.forEach((item,i)=>{
+ let b=document.createElement('button'),line=document.createElement('div'),name=document.createElement('span'),val=document.createElement('b'),rail=document.createElement('div'),fill=document.createElement('i');
+ line.className='pair';name.textContent=item.name;val.textContent=abbr(item.value);b.title=item.name+' • '+rp(item.value);
+ line.append(name,val);rail.className='rail';fill.style.background=colors[i];fill.style.width=100*Math.abs(item.value)/Math.max(1,...all.map(d=>Math.abs(d.value)))+'%';
+ rail.append(fill);b.append(line,rail);b.onclick=()=>choose(i);$('list').append(b)
+ });choose(rows.reduce((j,d,i)=>d.value>rows[j].value?i:j,0));animate()
+}
+function choose(i){
+ selected=i;let d=rows[i];$('focus').textContent=d?d.name:'Data tidak tersedia';$('amount').textContent=d?rp(d.value):'';
+ $('share').textContent=d&&total>0?fmt(d.value/total*100)+'% dari total terpilih':'';
+ Array.from($('list').children).forEach((b,j)=>{b.classList.toggle('active',i===j);b.setAttribute('aria-pressed',i===j)});draw()
+}
+function poly(points,fill,stroke){
+ ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.stroke()}
+}
+function line(a,b,color){ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.strokeStyle=color;ctx.stroke()}
+function label(t,x,y,color,font,max){ctx.fillStyle=color;ctx.font=font;ctx.textAlign='center';ctx.fillText(t,x,y,max)}
+function draw(){
+ if(!w||!h)return;
+ const t=clock/1000, yaw=flat?0:depth,cs=Math.cos(yaw),sn=Math.sin(yaw),pitch=flat?.67:.5,up=Math.sqrt(1-pitch*pitch);
+ const scale=Math.min(w/1070,h/(flat?740:650));
+ ctx.save();ctx.clearRect(0,0,w,h);ctx.translate(w/2,h/2);ctx.scale(scale,scale);
+ const P=(x,z,y=0)=>[x*cs-z*sn,(x*sn+z*cs)*pitch-y*up+55];
+ const face=(pts,c)=>poly(pts.map(p=>P(...p)),c);
+ function bar(a,b,c,d=1){ctx.lineWidth=d;line(P(...a),P(...b),c)}
+ function base(x,z,y,l,d,c){face([[x-l/2,z-d/2,y],[x+l/2,z-d/2,y],[x+l/2,z+d/2,y],[x-l/2,z+d/2,y]],c)}
+ const white='#f8fcff',ink='#173b53',gold='#ff892e',blue='#147793',grey='#809cad';
+ function box(x,z,y,l,d,a,c){
+  const u=x-l/2,v=x+l/2,r=z-d/2,b=z+d/2,k=y+a,j=sn>0?v:u;
+  const side=[[j,r,y],[j,b,y],[j,b,k],[j,r,k]],front=[[u,b,y],[v,b,y],[v,b,k],[u,b,k]];
+  face(side,c);face(side,'#0b234751');face(front,c);base(x,z,k,l,d,c);base(x,z,k,l,d,'#ffffff45');
+ }
+ function dot(x,z,y,r,c){let [a,b]=P(x,z,y);ctx.fillStyle=c;ctx.beginPath();ctx.arc(a,b,r,0,7);ctx.fill()}
+ function letter(x,z,y,s,r,c){ctx.save();ctx.translate(...P(x,z,y));ctx.transform(cs,sn*pitch,0,up,0,0);ctx.font='800 '+r+'px Arial';ctx.fillStyle=c;ctx.textAlign='center';ctx.fillText(s,0,0);ctx.restore()}
+ function cargo(x,z,y,L,c){
+  const D=L*.44,H=L*.45;box(x,z,y,L,D,H,c);
+  for(let i=-4;i<=4;i++){let a=x+L*i*.101;bar([a,z+D/2,y+1],[a,z+D/2,y+H-1],'#08243d36',1.5)}
+  bar([x-L/2,z+D/2,y+H],[x+L/2,z+D/2,y+H],'#ffffff88',1);
+  if(L>37)letter(x,z+D/2,y+H*.37,'BIMA',L*.15,white)
+ }
+ const sea=ctx.createLinearGradient(0,-300,0,90);sea.addColorStop(0,'#d5f3ff');sea.addColorStop(.65,'#79d4e6');sea.addColorStop(1,'#43b5cd');ctx.fillStyle=sea;ctx.fillRect(-w/scale,-h/scale,2*w/scale,2*h/scale)
+ for(let i=0;i<235;i++){let x=(i*193.17+t*9)%1540-770,z=-(i*87.6%890);bar([x,z,0],[x+5+i%34,z,0],'#ffffff6b',i%3+1)}
+ function ship(x,z,l,n){
+  let bob=Math.sin(t*1.5+n)*2;
+  base(x,z+10,-9,l,125,'#1277944d');
+  for(let [y,a,c] of [[0,10,'#cb4943'],[10,34,ink]]){
+   const hull=(v)=>[[-.49,-.31],[-.43,-.5],[.36,-.5],[.51,0],[.36,.5],[-.43,.5],[-.49,.31]].map(([i,j])=>[x+i*(l+v*.45),z+j*(92+v*.4),v+bob]);
+   let A=hull(y),B=hull(y+a);for(let i=0;i<7;i++){let f=[A[i],A[(i+1)%7],B[(i+1)%7],B[i]];face(f,c);if(i!==4)face(f,'#00162f32')}face(B,grey)
+  }
+  const Y=44+bob;
+  letter(x,z+55,Y-23,'B I M A    0'+n,14,white)
+  let a=x-l*.38;box(a,z,Y,48,74,55,white);box(a,z,Y+53,59,88,14,ink);box(a,z,Y+67,62,90,5,white);
+  for(let i=-2;i<=2;i++)box(a+i*10,z+38,Y+35,6,2,7,blue)
+  box(a,z,Y+72,4,4,26,ink);bar([a-10,z,Y+86],[a+10,z,Y+86],ink,2);dot(a,z,Y+98,3,gold);
+  for(let j=-1;j<=1;j++)for(let i=0;i<6;i++)for(let k=0;k<2+((i+n)%3===0);k++)
+   cargo(x-l*.24+i*l*.103,z+j*26,Y+k*l*.046,l*.1,[blue,'#d9524f','#10a999','#e9a62a','#385f90'][((i+2)*3+j+k+n)%5])
+ }
+ ship(-237,-267,454,1);ship(252,-267,415,2);
+ box(0,220,-32,1420,682,32,'#dbe5eb');base(0,-115,1,1420,9,'#f3b840')
+ for(let i=-14;i<=14;i++)base(i*46,-115,2,22,9,ink)
+ for(let z of [-93,9]){base(0,z,1,1400,5,grey);base(0,z,2,1400,2,white)}
+ for(let z of [-39,340]){
+  base(0,z,1,1420,74,'#70889a');for(let k=-13;k<=13;k++)base(k*54,z,2,29,2,'#f9fdff');
+  for(let j of [-34,34])base(0,z+j,2,1420,2,'#ffd167')
+ }
+ function truck(x,z,c){
+  base(x,z+4,2,111,28,'#23334948');box(x,z,8,105,25,6,ink);cargo(x-16,z,14,66,c);
+  box(x+35,z,14,29,26,28,white);box(x+40,z,26,19,27,11,blue);box(x+35,z,37,29,27,5,white);box(x+49,z,16,5,27,5,gold);
+  for(let u of [-43,-28,18,41]){dot(x+u,z+13,8,7,ink);dot(x+u,z+13,8,3,'#bdcbd3')}
+ }
+ truck((t*82+260)%1440-720,-53,'#f3554e');truck((t*82+990)%1440-720,-53,blue);
+ function crane(x,n){
+  const phase=(t/10+n*.29)%1,smooth=u=>.5-.5*Math.cos(Math.min(1,Math.max(0,u))*Math.PI);
+  const pos=-222+171*(smooth((phase-.12)/.26)-smooth((phase-.62)/.26));
+  const high=119+52*smooth(phase/.12)-125*smooth((phase-.38)/.12)+125*smooth((phase-.5)/.12)-52*smooth((phase-.88)/.12);
+  for(let j of [-1,1]){
+   let X=x+j*48;
+   for(let z of [-93,9]){
+    base(X+9,z,2,39,19,'#36516633');box(X,z,2,25,17,10,ink);box(X,z,12,20,18,15,gold);
+    bar([X,z,26],[X-j*11,-51,189],'#c9501a',13);bar([X,z,26],[X-j*11,-51,189],'#ff9137',9)
+   }
+   bar([X,-71,93],[X,-15,93],gold,9)
+  }
+  box(x,-51,182,98,33,16,gold);
+  for(let j of [-1,1]){
+   box(x+j*18,-114,194,9,290,11,gold);
+   bar([x+j*18,-43,204],[x+j*18,-43,273],gold,10);
+   for(let z of [-250,-212,25])bar([x+j*18,-43,272],[x+j*18,z,205],ink,1.8)
+  }
+  box(x,-43,272,49,12,6,white);dot(x,-43,280,3.5,'#ef4a35');box(x,8,198,46,38,30,white);box(x,8,210,47,39,10,blue);
+  box(x,pos,186,45,26,10,ink);
+  for(let j of [-16,16])bar([x+j,pos,186],[x+j,pos,high+21],ink,1.5);
+  box(x,pos,high+20,46,21,5,'#ffc141');cargo(x,pos,high,44,n%2?'#c95249':blue);
+  box(x,-32,160,49,5,20,ink);letter(x,-29,166,'QC 0'+n,11,white);
+ }
+ [-310,0,313].forEach((x,i)=>crane(x,i+1));
+ truck((t*76+620)%1400-700,340,'#079b9b');truck((t*76+1310)%1400-700,340,'#dc6944');
+ for(let x=-640;x<660;x+=81){
+  base(x+6,400,1,33,20,'#aac0c4');box(x,400,1,6,6,24,'#8d7458');dot(x,400,32,18,'#328e82');dot(x-4,396,36,14,'#64c89f');dot(x-8,393,40,8,'#93d9aa')
+ }
+ const max=Math.max(1,...all.map(a=>Math.abs(a.value))),step=Math.min(355,920/Math.max(1,rows.length)),L=Math.min(63,(step-22)/3.15);
+ zone=[];
+ rows.forEach((r,i)=>{
+  let x=(i-(rows.length-1)/2)*step,c=colors[i],v=Math.abs(r.value),qty=v?Math.max(1,Math.round(27*v/max)):0;
+  base(x,166,2,step-10,219,i===selected?c:'#ffffff');base(x,166,3,step-18,211,i===selected?'#d1f5f5':'#c5d4de');
+  for(let k=-1;k<=1;k++)base(x+k*(L+3),165,4,L+2,3*L*.5+2,'#b2c4d1')
+  for(let j=0;j<3;j++)for(let a=0;a<3;a++)for(let k=0;k<3;k++){
+   if(k*9+j*3+a>=qty)continue;
+   let X=x+(a-1)*(L+3),Z=173+(j-1)*L*.51;
+   if(!k)base(X+4,Z+6,4,L+4,L*.46,'#24436542');
+   cargo(X,Z,5+k*L*.46,L,c)
+  }
+  let [u,b]=P(x,258,9),fs=Math.min(30,step/7,Math.max(16,10/scale)),bw=Math.min(step*.95,scale<.63?230:182),bh=fs*2.85;
+  ctx.fillStyle=i===selected?ink:white;ctx.shadowBlur=9;ctx.shadowColor='#06274033';ctx.beginPath();ctx.roundRect(u-bw/2,b-bh/2,bw,bh,10);ctx.fill();ctx.shadowBlur=0;
+  ctx.fillStyle=c;ctx.fillRect(u-bw/2+5,b-11,4,22);
+  ctx.fillStyle=i===selected?white:ink;ctx.textAlign='center';ctx.font='bold '+fs+'px Arial';let name=r.name;
+  while(ctx.measureText(name).width>bw-31&&name.length>2)name=name.slice(0,-1);
+  ctx.fillText(name+(name!==r.name?'…':''),u+2,b-3);ctx.font='bold '+(fs-1)+'px Arial';ctx.fillText('Rp'+abbr(r.value),u+2,b+fs);
+  zone.push([w/2+u*scale,i,h/2+(b-160)*scale,h/2+(b+bh/2)*scale,step*.49*scale])
+ });
+ ctx.restore()
+}
+function loop(t){clock+=Math.min(45,t-previous);previous=t;draw();if(run)frame=requestAnimationFrame(loop)}
+function animate(){cancelAnimationFrame(frame);$('flat').textContent=flat?'Sudut awal':'Sudut atas';start=performance.now()-(flat?1300:0);$('motion').textContent=run?'Jeda animasi':'Aktifkan animasi';$('motion').disabled=false;$('flat').setAttribute('aria-pressed',flat);loop(performance.now())}
+$('filter').onchange=refresh;$('prev').onclick=()=>{offset-=pageSize;page()};$('next').onclick=()=>{offset+=pageSize;page()};
+$('flat').onclick=()=>{flat=!flat;$('flat').textContent=flat?'Sudut awal':'Sudut atas';animate()};$('motion').onclick=()=>{run=!run;animate();start-=1200};
+$('replay').onclick=()=>{flat=false;run=true;clock=0;animate()};
+$('reset').onclick=()=>{mode=0;$('filter').value='';depth=.12;flat=false;run=!disabled;refresh()};
+cv.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,d:depth,held:true};cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag||flat)return;depth=Math.min(.24,Math.max(-.24,drag.d+(e.clientX-drag.x)*.005));draw()};
+cv.onpointerup=e=>{if(drag&&Math.abs(e.clientX-drag.x)<6){let r=cv.getBoundingClientRect(),hit=zone.find(([x,i,y1,y2,m])=>Math.abs(e.clientX-r.left-x)<=m&&e.clientY-r.top>=y1&&e.clientY-r.top<=y2);if(hit)choose(hit[1])}drag=null};
+cv.onpointercancel=()=>drag=null;
+function resize(){w=cv.clientWidth;h=cv.clientHeight;const ratio=Math.min(2,devicePixelRatio||1);cv.width=w*ratio;cv.height=h*ratio;ctx.setTransform(ratio,0,0,ratio,0,0);let cap=w<430?4:6;if(pageSize!==cap){pageSize=cap;offset=0;page()}else draw()}
+new ResizeObserver(resize).observe(cv);refresh();resize()
+</script></body></html>
+"""
+    else:
+        template=r"""<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BIMA | Visualisasi persediaan 3D</title>
 <style>
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;color:#f1f8ff;font-variant-numeric:tabular-nums;background:#eef4f7}
@@ -1579,16 +1778,190 @@ new ResizeObserver(resize).observe(cv);refresh();resize()
     return template.replace("__DATA__",json.dumps(obj,ensure_ascii=False,separators=(",",":")).replace("<",r"\u003c"))
 
 
+
+def jelajah(inv,cut):
+    import json
+    cols=["Area","Gudang","Kategori","Nilai","Material","Nama","Qty","Unit","Plant","Subkategori"]
+    d=inv[cols].copy()
+    for col in cols:
+        if col not in ("Nilai","Qty"):
+            d[col]=d[col].fillna("").astype(str).str.strip().replace("", "Belum dipetakan")
+    payload='{"date":"'+cut.strftime("%d.%m.%Y")+'","rows":'+d.to_json(orient="values",force_ascii=False,double_precision=12)+'}'
+    template=r"""<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>BIMA | Peta dan gudang</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#123348;font:14px/1.45 system-ui,sans-serif;background:#eff5f8;font-variant-numeric:tabular-nums}main{max-width:1360px;margin:auto;background:white;border:1px solid #d8e5ed;border-radius:17px;overflow:hidden}
+header,.row,nav,.ctrl,footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{padding:17px 21px}h1,h2,p{margin:0}h1{font-size:22px;letter-spacing:-.6px}h2{font-size:17px}small,p,footer,#count{color:#537184;font-size:12px}strong{font-size:23px;letter-spacing:-.7px}b{font-weight:650}
+.tag{font-size:11px;letter-spacing:1.2px;font-weight:750;color:#087972;text-transform:uppercase}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid #cddfe8;border-radius:9px;padding:8px 12px;min-width:0;max-width:100%}button,select{cursor:pointer}button:hover,button.on{background:#e9f8f6;border-color:#159787}button:disabled{opacity:.4;cursor:default}
+nav{justify-content:flex-start;background:#f5f9fb;border-block:1px solid #dfebf0;padding:9px 20px;gap:7px}nav button{font-weight:650;font-size:13px;padding:6px 10px}nav button.on{background:#0c5d70;color:white;border-color:#0c5d70}
+#grid{display:grid;grid-template-columns:minmax(0,1fr) 308px}
+#art{display:flex;align-items:center;background:radial-gradient(ellipse at center,#f4feff,#c9ebf8);position:relative;overflow:hidden;min-height:334px}
+svg{display:block;width:100%;font-family:Arial,sans-serif}.click{cursor:pointer}[data-level]:hover{filter:brightness(1.14)}.click text{pointer-events:none}.click:hover .plate,.click:focus .plate{stroke:#143d58;stroke-width:3}
+aside{padding:16px;border-left:1px solid #dce8ee;min-width:0}#list{max-height:320px;overflow:auto;margin-top:9px;scrollbar-width:thin}
+#list button{display:block;width:100%;margin-bottom:5px;text-align:left;padding:8px 10px;font-size:13px;border-color:#dbe8ed}
+#list button:hover,#list button.on{border-color:#129386}#list .row{flex-wrap:nowrap;gap:5px}#list .row b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#list .row span{white-space:nowrap;font-size:12px}
+.track{height:5px;background:#e5eff4;border-radius:6px;overflow:hidden;margin-top:8px}.track i{display:block;height:100%;border-radius:5px}
+#search{width:100%;margin-top:10px;font-size:13px}#detail{padding:14px 19px;border-top:1px solid #dce9ee}
+table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}th,td{text-align:left;padding:8px;border-bottom:1px solid #e7eff4}th{color:#48647a;background:#eef6f9}td:nth-last-child(-n+2),th:nth-last-child(-n+2){text-align:right}td:nth-child(2){min-width:245px;max-width:420px;white-space:normal;overflow-wrap:anywhere}footer{border-top:1px solid #dae9ef;padding:11px 19px}#hint{flex:1;min-width:215px}
+[hidden]{display:none!important}.enter{animation:show .5s ease-out}@keyframes show{from{transform:translateY(8px);opacity:.3}to{transform:none;opacity:1}}.pulse{animation:halo 2.4s infinite;transform-box:fill-box;transform-origin:center}@keyframes halo{to{transform:scale(2.1);opacity:0}}
+.fork{animation:drive 12s ease-in-out infinite alternate}@keyframes drive{0%,12%{transform:translateX(0)}85%,100%{transform:translateX(610px)}}.lift{animation:lift 6s ease-in-out infinite alternate}@keyframes lift{0%,35%{transform:translateY(0)}80%,100%{transform:translateY(-24px)}}
+.paused *{animation-play-state:paused!important}
+@media(max-width:800px){#grid{display:block}#art{min-height:0;overflow:auto;justify-content:flex-start}#art svg{min-width:590px}header,nav,aside,#detail,footer{padding:11px}h1{font-size:18px}strong{font-size:20px}#list{max-height:235px}#query{width:100%}nav{gap:5px}nav button{font-size:12px}aside{border:0}}
+@media(prefers-reduced-motion:reduce){.enter{animation:none}}
+</style>
+<main><header><div><div class="tag" id="date"></div><h1></h1><p id="meta"></p></div><div><small id="scope"></small><br><strong id="total"></strong></div></header>
+<nav></nav><div id="grid"><div id="art"></div><aside><h2 id="head"></h2><p id="help"></p><input id="search" type="search" placeholder="Cari gudang atau plant" aria-label="Cari gudang atau plant"><div id="list"></div></aside></div>
+<footer><div id="hint"></div><button id="pause">Jeda animasi</button></footer>
+<section id="detail" hidden><div class="row"><div><h2 id="cat"></h2><p id="count"></p></div><input type="search" id="query" placeholder="Cari kode atau nama" aria-label="Cari material"></div>
+<div style="overflow:auto;margin:12px 0"><table><thead><tr><th>Material</th><th>Nama material</th><th>Plant</th><th>Kategori</th><th>Kuantitas</th><th>Nilai (Rp)</th></tr></thead><tbody></tbody></table></div>
+<div class="row"><span id="pos"></span><div class="ctrl"><button id="prev">Sebelumnya</button><button id="next">Berikutnya</button></div></div></section></main>
+<script>
+const data=__INVENTORY__,D=data.rows,$=id=>document.getElementById(id),q=s=>document.querySelector(s);
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),fmt=(v,n=2)=>v.toLocaleString('id-ID',{maximumFractionDigits:n}),rp=v=>'Rp'+fmt(v),short=v=>Math.abs(v)>=1e9?rp(v/1e9)+' M':Math.abs(v)>=1e6?rp(v/1e6)+' jt':rp(v);
+const sum=d=>d.reduce((s,r)=>s+r[3],0),distinct=(d,i)=>new Set(d.map(r=>r[i])).size;
+function groups(d,i){let m=new Map;for(let r of d){if(!m.has(r[i]))m.set(r[i],[]);m.get(r[i]).push(r)}return [...m].map(([k,v])=>({k,d:v,s:sum(v)})).sort((a,b)=>b.s-a.s)}
+const palette=['#098b86','#2572bf','#715ac5','#dc7026','#b34775','#33728e'],areas=groups(D,0).sort((a,b)=>a.k.localeCompare(b.k)),ac=k=>palette[Math.max(0,Number(k.match(/(\d+)$/)?.[1]||1)-1)%6];
+let sub='';let area='',wh='',cat='',page=0,stores=[],cats=[],items=[],paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
+$('date').textContent='BIMA   /   '+data.date;
+function btn(parent,label,fn,on=false){let b=document.createElement('button');b.textContent=label;b.onclick=fn;b.classList.toggle('on',on);parent.append(b);return b}
+function go(a='',g='',c='',u=''){sub=u;area=a;wh=g;cat=c;page=0;$('query').value='';$('search').value='';render()}
+function render(){
+ const A=area?D.filter(r=>r[0]===area):D,W=wh?A.filter(r=>r[1]===wh):A;
+ stores=groups(A,1);cats=groups(W,2);items=cat?W.filter(r=>r[2]===cat&&(!sub||r[9]===sub)):W;
+ $('total').textContent=rp(sum(items));$('scope').textContent=sub?'Nilai subkategori':cat?'Nilai kategori':wh?'Saldo gudang':area?'Saldo area':'Saldo seluruh pilihan';
+ q('h1').textContent=wh?wh:area?'Gudang di '+area:'Peta persediaan Indonesia';
+ $('meta').textContent=(wh?area+' · '+distinct(W,8)+' plant':(area?'':areas.length+' area · ')+stores.length+' gudang')+' · '+fmt(distinct(items,4))+' kode material';
+ const n=q('nav');n.replaceChildren();btn(n,'Peta area',()=>go(),!area);
+ if(!wh)areas.forEach(a=>btn(n,a.k,()=>go(a.k),a.k===area));
+ else {btn(n,area,()=>go(area));let select=document.createElement('select');select.setAttribute('aria-label','Ganti gudang');stores.forEach(s=>select.add(new Option(s.k,s.k,false,s.k===wh)));select.onchange=()=>go(area,select.value);n.append(select);btn(n,'Semua kategori',()=>go(area,wh),!cat)}
+ $('detail').hidden=!wh;$('search').hidden=!area||!!wh;
+ $('head').textContent=wh?'Kategori persediaan':area?'Pilih gudang':'Nilai per area';
+ $('help').textContent=wh?'Klik kategori atau tingkat rak untuk melihat material.':area?'Urutan berdasarkan saldo terbesar.':'Pilih area untuk membuka daftar gudang.';
+ $('hint').textContent=(wh?'Rak menampilkan hingga tiga subkategori bernilai tertinggi per kategori. Ikon, posisi dan gerak forklift hanya ilustrasi.':'Peta skematis Indonesia. Penanda mewakili kelompok area, tanpa batas operasional atau koordinat gudang.')+' M = miliar · jt = juta.';
+ $('art').innerHTML=wh?warehouse():mapView();
+ $('art').scrollLeft=0;
+ document.querySelectorAll('[data-pick]').forEach(el=>{const f=()=>{const k=(wh?cats:areas)[Number(el.dataset.pick)].k;wh?go(area,wh,k===cat&&!sub?'':k):go(k)};el.onclick=f;el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();f()}}});
+ document.querySelectorAll('[data-level]').forEach(el=>{
+ const choose=e=>{e.stopPropagation();e.preventDefault();const rack=cats[+el.dataset.rack],key=groups(rack.d,9)[+el.dataset.level].k;go(area,wh,rack.k,sub===key?'':key)};
+ el.onclick=choose;el.onkeydown=e=>{if(['Enter',' '].includes(e.key))choose(e)}
+ });
+ list();if(wh)table();motion()
+}
+function list(){
+ const L=$('list'),v=wh?cats:area?stores:areas,base=v.reduce((s,x)=>s+x.s,0),find=$('search').value.toUpperCase();L.replaceChildren();
+ v.forEach(({k,d,s},i)=>{
+ if(!wh&&area&&find&&!(k+' '+d.map(r=>r[8]).join(' ')).toUpperCase().includes(find))return;
+ const b=btn(L,'',()=>wh?go(area,wh,cat===k&&!sub?'':k):area?go(area,k):go(k),cat===k);
+ const color=wh?palette[i%6]:area?ac(area):ac(k),sub=wh?fmt(distinct(d,4))+' material':area?[...new Set(d.map(r=>r[8]))].join(', '):distinct(d,1)+' gudang';
+ b.title=k+' · '+rp(s);b.innerHTML='<div class="row"><b>'+esc(k)+'</b><span>'+short(s)+'</span></div><small>'+esc(sub)+' · '+(base?fmt(s/base*100)+'%':'0%')+'</small><div class="track"><i style="width:'+Math.min(100,Math.abs(s/(base||1))*100)+'%;background:'+color+'"></i></div>';
+ });if(!L.children.length)L.textContent='Gudang tidak ditemukan.'
+}
+function table(){
+ const term=$('query').value.toUpperCase(),a=items.filter(r=>(r[4]+' '+r[5]).toUpperCase().includes(term)).sort((a,b)=>b[3]-a[3]);
+ $('cat').textContent=sub?cat+' / '+sub:cat||'Semua material';$('count').textContent=fmt(a.length)+' baris · '+rp(sum(a))+' · Diurutkan dari nilai terbesar';
+ q('tbody').innerHTML=a.slice(page*8,page*8+8).map(r=>'<tr>'+[r[4],r[5],r[8],r[2],fmt(r[6],6)+' '+r[7],fmt(r[3])].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('');
+ $('pos').textContent=a.length?'Baris '+(page*8+1)+' sampai '+Math.min(page*8+8,a.length)+' dari '+a.length:'Material tidak ditemukan';
+ $('prev').disabled=page===0;$('next').disabled=page*8+8>=a.length
+}
+$('query').oninput=()=>{page=0;table()};$('search').oninput=list;$('prev').onclick=()=>{page--;table()};$('next').onclick=()=>{page++;table()};
+function motion(){$('art').classList.toggle('paused',paused);$('pause').textContent=paused?'Lanjutkan animasi':'Jeda animasi'}
+$('pause').onclick=()=>{paused=!paused;motion()};
+const svg=(s,H=510)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 '+H+'" class="enter">'+s+'</svg>';
+const txt=(x,y,t,size=17,c='#193b51',bold=700)=>'<text x="'+x+'" y="'+y+'" text-anchor="middle" font-weight="'+bold+'" font-size="'+size+'" fill="'+c+'">'+esc(t)+'</text>';
+const rect=(x,y,w,h,c,r=0)=>'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'" fill="'+c+'"/>';
+function mapView(){
+ let path='M571.3,412.1 572.3,412.5 570.6,412.8 571.3,412.1ZM601.0,414.2 607.7,408.7 607.1,411.6 608.3,412.1 608.2,413.6 604.9,414.8 604.2,416.3 596.8,418.4 596.3,415.6 601.0,414.2ZM573.9,411.4 579.9,408.8 580.0,410.2 577.6,412.0 573.9,411.4ZM533.5,396.0 521.9,394.4 518.8,390.5 523.4,387.7 532.6,386.8 536.0,387.7 539.2,385.8 541.9,389.2 544.6,389.8 545.4,392.9 549.6,392.8 556.8,401.0 554.2,404.1 550.9,404.7 549.0,406.2 543.1,404.4 539.3,399.7 533.5,396.0ZM607.8,403.5 610.1,403.7 607.9,404.6 608.3,406.7 606.4,406.8 607.8,403.5ZM188.1,308.1 187.8,309.5 185.7,310.0 182.0,306.7 183.4,305.6 188.1,308.1ZM235.7,314.8 236.8,316.4 235.4,315.0 235.7,314.8ZM795.7,310.5 795.5,313.6 794.9,312.1 795.7,310.5ZM786.4,310.3 786.9,310.7 787.6,310.7 786.8,311.5 786.4,310.3ZM614.7,309.5 616.3,311.9 613.8,309.5 614.7,309.5ZM581.3,304.3 580.9,309.0 579.4,309.4 576.1,305.2 577.6,302.9 577.1,302.0 579.5,301.4 581.3,304.3ZM779.2,306.9 780.3,306.6 779.3,307.8 779.2,306.9ZM610.8,304.9 612.5,305.3 612.4,307.5 611.2,307.0 610.8,304.9ZM245.3,330.6 244.1,333.5 243.5,331.7 242.4,332.6 243.8,331.0 245.3,330.6ZM827.1,325.1 828.5,325.6 826.8,326.6 824.1,323.9 823.2,323.9 823.7,322.7 822.8,323.2 822.5,320.7 825.4,321.2 824.7,322.6 827.1,325.1ZM740.3,326.6 740.1,326.1 740.5,326.4 740.3,326.6ZM826.2,314.3 829.1,310.7 830.1,311.0 829.9,308.7 832.6,308.9 833.9,310.7 832.7,311.8 835.2,313.4 834.1,316.7 835.3,317.8 834.0,318.1 834.7,319.4 833.1,318.7 832.0,319.0 835.4,321.8 833.8,323.8 835.2,323.2 834.0,326.4 831.1,327.1 825.8,323.1 825.8,321.1 827.4,320.5 826.0,320.3 825.8,318.4 827.6,315.9 824.0,314.2 826.2,314.3ZM824.3,315.2 824.4,316.3 823.6,316.5 823.4,315.4 824.3,315.2ZM348.4,317.0 349.3,316.8 348.8,317.6 348.4,317.0ZM619.6,317.4 621.2,320.5 619.4,318.7 619.6,317.4ZM394.0,314.5 394.6,316.6 392.1,316.9 391.7,315.9 394.0,314.5ZM796.0,315.7 795.5,318.5 793.8,318.6 792.4,312.1 794.0,311.9 796.0,315.7ZM796.8,319.9 802.4,305.9 803.5,305.9 802.3,311.9 799.5,314.6 799.1,317.2 796.8,319.9ZM457.0,294.8 457.2,295.6 455.5,296.3 457.0,294.8ZM806.5,282.2 812.6,286.0 807.8,284.1 806.5,282.2ZM591.3,310.1 596.3,304.2 595.2,304.1 596.1,300.9 595.1,300.7 596.5,299.0 598.2,289.5 601.7,287.8 601.4,288.8 604.0,291.8 604.4,296.3 603.0,294.4 602.1,295.3 601.0,294.8 599.0,303.8 600.9,302.7 604.3,306.0 602.9,307.7 599.6,307.9 597.5,309.2 597.2,310.2 598.4,310.5 595.8,313.8 594.7,312.5 593.1,313.6 591.3,310.1ZM586.0,307.7 586.7,302.5 588.1,301.2 586.5,296.8 587.3,295.3 594.2,292.3 595.6,298.8 592.1,303.2 593.2,305.9 592.1,308.3 590.9,308.6 590.2,305.7 589.4,307.9 588.3,307.5 588.4,306.2 587.5,307.7 586.0,307.7ZM774.7,293.9 775.1,294.7 774.7,295.3 774.7,293.9ZM735.2,290.5 735.6,290.5 735.4,290.8 735.2,290.5ZM738.5,290.6 738.7,291.3 737.2,291.1 738.5,290.6ZM773.2,290.7 772.7,288.6 773.6,290.5 773.2,290.7ZM684.7,276.4 684.8,278.2 682.7,277.4 683.6,276.2 684.7,276.4ZM767.3,282.4 767.8,283.1 765.7,281.3 767.3,282.4ZM604.1,279.9 604.8,282.4 603.4,284.4 601.7,284.7 599.0,280.9 600.6,279.5 604.1,279.9ZM764.2,279.6 765.0,280.2 764.8,280.9 764.2,279.6ZM768.9,280.7 768.0,280.9 767.4,279.2 768.3,279.2 768.9,280.7ZM793.3,268.2 794.1,270.4 792.4,268.5 793.3,268.2ZM714.9,273.2 716.2,273.5 715.2,274.0 714.9,273.2ZM706.6,270.2 706.7,272.5 705.0,272.3 704.7,274.4 701.9,275.5 704.1,272.8 698.7,275.3 698.2,274.1 699.7,272.4 706.6,270.2ZM603.5,271.5 602.4,272.6 601.2,271.4 602.8,270.8 603.5,271.5ZM710.6,270.7 711.3,271.8 707.9,272.9 708.5,270.5 710.6,270.7ZM714.4,270.5 714.6,272.3 713.4,271.4 712.7,272.5 711.2,269.9 714.4,270.5ZM586.4,270.2 587.1,271.1 585.9,271.6 585.8,270.8 586.4,270.2ZM468.0,267.9 468.7,268.2 467.7,272.8 466.5,270.7 468.0,267.9ZM588.3,267.7 589.3,268.8 588.7,269.7 588.3,267.7ZM691.3,265.1 692.9,267.1 689.6,265.9 691.3,265.1ZM629.0,383.6 632.1,383.1 638.4,379.2 638.7,381.5 641.7,379.7 643.2,381.2 643.0,383.7 639.2,384.2 641.2,389.7 639.4,393.2 629.0,402.9 622.4,403.5 620.7,405.5 616.0,407.5 609.4,407.3 610.3,404.3 615.3,401.5 611.5,400.7 611.7,398.9 613.2,397.4 613.5,392.6 619.8,387.0 622.4,388.5 624.2,387.6 625.2,390.0 626.2,389.8 629.0,383.6ZM915.7,363.2 917.9,368.1 911.0,366.9 913.5,363.8 915.7,363.2ZM908.2,367.9 892.8,368.5 895.1,361.7 900.6,352.2 904.9,349.1 914.3,347.2 916.1,347.5 918.5,350.6 921.5,351.5 919.9,354.4 919.5,356.8 917.8,358.0 918.1,361.5 913.2,363.4 908.2,367.9ZM316.4,353.6 320.9,355.6 315.9,354.0 316.4,353.6ZM555.8,345.6 561.3,346.1 559.9,346.7 555.8,345.6ZM779.6,343.8 779.3,345.1 777.6,343.3 774.6,342.8 778.4,342.1 779.6,343.8ZM402.6,344.6 394.5,343.2 393.9,340.8 396.8,338.2 401.3,337.6 418.5,337.3 422.5,339.6 418.2,341.0 417.5,342.6 412.2,342.6 410.3,345.0 403.3,344.4 402.4,342.8 402.6,344.6ZM723.0,339.8 722.3,339.5 722.9,339.2 723.0,339.8ZM426.4,341.0 427.8,343.6 425.4,341.6 426.4,341.0ZM430.8,342.4 432.4,343.3 429.9,343.1 430.8,342.4ZM457.8,342.1 457.9,343.3 456.8,343.9 454.9,343.0 455.6,342.3 457.6,343.2 457.8,342.1ZM714.0,342.2 712.8,344.4 710.6,342.6 712.4,341.3 714.0,342.2ZM552.4,340.0 555.4,342.6 553.4,343.0 551.1,341.5 552.3,341.4 552.4,340.0ZM405.8,368.7 408.2,369.7 405.6,369.8 405.8,368.7ZM451.0,373.3 452.5,375.4 451.8,376.1 449.4,374.6 451.0,373.3ZM533.9,373.3 535.8,372.5 534.2,373.9 534.0,376.0 532.3,375.6 533.2,373.7 532.7,371.9 533.9,373.3ZM439.1,369.7 432.1,367.7 429.4,364.4 429.0,361.9 437.2,363.9 440.5,363.5 444.3,361.2 450.0,363.5 454.3,367.5 452.1,370.0 446.5,372.5 444.2,374.6 444.7,376.4 443.6,377.0 441.9,376.7 443.6,374.9 443.1,373.2 439.1,369.7ZM468.1,379.1 461.5,377.9 461.4,377.1 460.4,378.2 456.6,375.8 457.0,374.5 461.8,374.7 461.0,368.3 467.5,364.0 474.1,366.3 474.9,367.8 473.6,371.1 470.0,376.1 470.2,377.2 471.8,377.3 471.3,377.9 468.9,378.4 469.4,376.8 468.5,376.7 468.1,379.1ZM736.4,356.4 737.2,358.7 735.5,361.1 733.9,360.8 731.7,358.0 732.6,355.9 736.4,356.4ZM684.3,360.5 684.5,362.2 683.0,361.9 683.2,360.7 684.3,360.5ZM704.3,364.0 703.6,365.7 701.7,365.1 704.3,364.0ZM720.6,364.1 720.1,365.3 716.7,364.0 717.8,363.6 720.6,364.1ZM760.8,361.7 763.6,362.5 755.3,367.0 758.3,364.3 758.5,362.7 760.8,361.7ZM693.7,363.1 695.4,364.3 692.1,364.1 693.7,363.1ZM695.2,362.3 702.5,363.2 700.5,365.2 696.9,364.1 695.2,362.3ZM587.2,368.7 588.2,368.9 588.2,369.7 587.5,370.0 587.2,368.7ZM602.9,368.5 603.3,369.5 600.1,370.2 598.6,372.1 597.7,371.7 600.0,369.0 602.9,368.5ZM508.3,377.1 508.3,371.7 507.9,373.5 503.2,377.4 500.5,377.0 497.8,378.7 494.5,378.2 487.8,381.1 483.8,380.5 481.4,382.0 476.1,380.7 474.6,379.3 474.7,377.5 476.5,376.0 475.0,373.3 476.8,370.2 479.7,369.9 483.9,367.2 488.7,369.6 488.9,368.2 491.2,368.1 491.8,370.3 492.5,368.8 492.8,370.8 494.9,371.4 496.1,374.4 499.4,375.0 501.4,373.1 505.6,372.8 504.7,371.0 504.2,371.5 501.1,369.0 499.4,369.2 494.2,364.8 494.8,363.0 498.4,361.7 503.0,362.7 506.2,367.4 509.3,365.0 512.9,365.8 513.9,367.4 513.3,370.9 515.1,366.5 519.5,366.0 521.0,369.4 521.0,372.9 522.6,372.7 523.3,371.2 524.1,372.2 523.0,374.8 519.4,375.0 518.0,373.8 514.0,375.0 518.5,375.9 518.6,376.9 514.3,376.0 509.3,377.3 508.3,377.1ZM531.2,370.4 531.4,371.8 529.1,371.9 529.4,374.8 527.6,374.8 528.3,368.9 531.2,370.4ZM576.7,377.2 573.8,377.0 572.9,378.1 571.6,376.4 567.9,375.9 566.8,378.4 563.3,377.9 561.0,378.9 558.5,378.5 556.7,376.3 555.0,377.4 551.6,375.8 545.6,376.6 542.9,375.4 538.1,377.4 536.3,375.3 536.1,371.9 537.3,368.3 539.8,368.9 540.5,367.7 541.9,368.0 544.3,365.9 548.4,364.5 549.1,365.5 551.9,365.6 551.9,364.7 554.9,366.6 559.5,366.7 570.0,372.0 572.2,370.8 572.5,369.3 573.6,370.2 577.9,369.9 580.4,368.5 580.8,370.3 585.8,372.7 589.5,371.9 589.7,369.7 592.0,367.9 597.6,365.7 598.8,363.9 594.8,364.6 595.9,362.2 597.5,361.4 599.6,362.9 600.5,366.4 598.1,367.3 597.9,369.2 596.1,368.8 597.0,371.0 596.1,372.2 589.0,374.7 582.3,374.6 576.7,377.2ZM493.3,363.0 493.9,363.7 490.5,367.6 489.7,363.7 493.3,363.0ZM629.5,362.7 631.4,362.6 632.1,364.1 641.7,363.2 642.7,366.8 627.4,369.2 626.7,368.3 628.2,366.1 631.0,364.6 627.8,365.3 629.5,362.7ZM626.2,364.4 626.0,366.4 623.0,370.8 621.2,371.0 620.4,368.6 618.1,369.1 620.5,366.3 622.2,367.7 625.2,363.6 626.2,364.4ZM573.5,366.2 574.9,366.2 574.2,367.1 573.5,366.2ZM607.4,366.3 611.4,365.0 610.3,366.7 611.4,367.5 613.0,364.4 614.0,365.0 616.1,363.6 618.8,364.9 615.8,365.9 613.8,368.7 613.1,368.1 611.4,369.4 611.7,371.3 610.0,370.4 608.4,371.8 604.8,371.0 609.7,367.0 607.4,366.3ZM607.0,365.4 605.8,368.1 600.4,367.8 603.1,364.9 607.0,365.4ZM521.7,362.6 522.7,363.8 521.0,365.2 520.4,363.8 521.7,362.6ZM765.3,345.9 765.5,347.4 764.3,347.1 765.3,345.9ZM762.1,352.6 761.8,353.8 759.4,354.0 760.0,353.1 762.1,352.6ZM741.3,355.3 741.6,355.7 740.5,355.5 741.3,355.3ZM656.3,357.0 659.6,353.2 666.6,353.9 672.5,351.2 674.4,353.4 676.3,353.4 676.8,354.8 672.4,355.6 669.3,359.3 661.1,357.7 655.8,360.3 656.3,357.0ZM689.4,350.6 689.6,351.8 687.2,353.1 687.5,350.1 689.4,350.6ZM740.0,354.1 739.9,355.0 739.7,354.1 740.0,354.1ZM575.6,346.9 576.7,347.8 575.2,348.3 575.1,347.6 575.6,346.9ZM733.9,351.6 733.2,350.7 734.3,351.2 733.9,351.6ZM757.2,349.7 759.7,351.0 756.8,350.6 757.2,349.7ZM763.5,348.1 761.6,350.1 759.8,349.5 760.4,348.3 763.5,348.1ZM361.2,365.1 349.5,362.2 338.1,356.8 328.5,355.5 327.4,354.3 322.0,353.7 320.3,354.7 318.0,353.8 317.5,352.2 313.5,354.4 310.8,353.8 309.1,356.4 306.5,356.3 297.3,354.9 288.2,349.9 270.5,348.2 268.0,347.6 267.5,346.2 270.8,341.1 270.2,339.3 265.8,339.7 260.2,336.4 245.5,337.0 244.3,335.4 247.3,333.3 249.8,336.2 252.4,332.6 252.9,329.6 254.2,330.7 255.6,330.2 257.3,322.2 260.4,317.9 261.7,317.7 263.5,320.3 266.0,318.9 269.4,320.7 273.3,320.2 275.9,322.1 279.8,321.6 280.9,318.3 283.4,319.6 287.1,319.5 289.4,322.9 293.6,324.8 297.7,323.7 301.9,326.5 303.9,325.7 303.7,324.6 307.2,324.9 307.4,326.8 310.8,329.7 312.1,335.2 318.5,336.9 320.4,335.8 327.0,337.5 329.9,336.0 338.8,338.5 343.6,337.1 347.6,339.5 351.4,336.7 353.4,330.0 355.6,328.7 360.2,328.4 362.9,333.8 367.3,334.2 369.9,332.5 374.3,335.4 379.5,335.7 382.1,338.2 388.7,337.4 390.9,338.4 391.7,337.4 391.7,339.8 393.3,341.1 392.3,341.8 393.7,343.5 392.1,343.9 394.0,345.1 395.4,344.0 396.5,345.3 395.2,350.6 402.7,354.6 406.5,355.7 410.6,354.0 415.7,354.5 420.9,352.2 422.8,354.0 425.2,354.0 428.9,355.9 427.5,370.4 428.1,368.9 428.9,372.1 431.8,373.3 432.5,374.8 431.1,375.6 427.3,374.8 427.7,373.3 426.1,372.2 419.6,372.4 419.3,371.2 416.5,371.1 416.1,370.0 414.5,370.6 404.8,365.6 400.5,366.1 398.1,368.1 396.7,367.5 393.5,368.9 379.4,365.6 375.8,365.1 373.9,367.4 368.5,365.4 363.2,365.6 362.1,364.1 361.2,365.1ZM761.8,357.8 763.2,356.2 762.5,353.8 765.0,354.1 763.6,353.0 764.8,349.8 769.1,346.7 770.7,343.1 774.1,342.6 774.9,343.9 772.9,345.1 774.2,348.4 772.9,352.0 767.8,356.9 766.7,360.0 766.0,360.5 765.7,358.7 764.6,360.1 762.3,360.0 761.8,357.8ZM912.4,334.6 915.7,336.6 914.3,337.3 912.4,334.6ZM449.2,336.9 451.1,338.8 447.6,338.2 447.0,338.8 448.0,339.5 446.3,339.0 445.9,340.2 445.5,338.8 444.3,338.6 445.5,336.7 449.2,336.9ZM730.2,335.4 729.7,334.6 730.6,334.5 730.2,335.4ZM834.1,331.8 834.8,332.6 833.4,335.5 832.6,334.2 834.1,331.8ZM771.9,333.6 772.5,334.2 771.0,336.0 770.7,334.8 771.9,333.6ZM822.4,328.4 822.5,323.4 825.9,326.0 826.6,327.8 829.1,328.9 830.4,331.7 829.4,333.2 828.0,333.1 828.7,333.6 827.2,336.4 823.7,338.4 821.1,335.3 822.2,329.2 824.2,330.1 822.4,328.4ZM836.8,325.8 837.8,326.3 836.5,329.5 835.9,328.0 836.8,325.8ZM834.6,330.1 833.5,331.3 832.5,329.7 833.7,329.2 834.6,330.1ZM832.2,328.4 830.8,330.6 829.3,328.5 826.9,327.2 828.9,325.7 832.2,328.4ZM549.6,315.3 551.2,321.3 549.6,329.5 548.6,323.7 549.6,315.3ZM72.3,157.6 73.4,158.0 72.5,158.6 72.3,157.6ZM84.5,174.4 81.3,171.7 85.2,171.5 87.0,169.1 89.7,170.5 93.9,176.3 98.1,179.1 98.8,180.3 96.5,188.7 93.6,188.0 92.3,183.5 89.6,181.1 87.8,181.0 84.5,174.4ZM83.0,158.8 82.0,159.7 81.4,158.3 82.4,157.7 83.0,158.8ZM703.9,152.7 703.1,154.3 702.6,152.8 703.2,151.9 703.9,152.7ZM695.0,155.1 696.3,155.3 695.6,155.8 695.0,155.1ZM682.5,104.9 682.9,105.0 682.7,105.2 682.5,104.9ZM46.8,82.1 47.7,83.9 46.8,84.4 44.3,81.8 45.7,82.9 46.8,82.1ZM42.8,86.7 43.1,88.1 42.2,87.6 42.8,86.7ZM42.3,85.8 41.2,86.9 41.2,85.4 40.3,85.1 41.2,84.9 42.3,85.8ZM300.1,104.6 299.9,106.2 298.7,106.2 300.1,104.6ZM671.8,88.9 672.1,88.7 671.9,89.0 671.8,88.9ZM57.7,143.1 62.1,145.0 62.1,146.9 63.2,146.4 67.5,150.5 68.5,149.8 69.6,152.7 66.7,152.9 61.3,148.4 55.8,146.9 54.0,143.4 55.6,143.1 55.8,141.1 58.2,141.9 57.7,143.1ZM648.9,144.1 648.4,147.3 647.9,147.4 647.2,144.9 648.9,144.1ZM264.5,143.7 264.8,145.3 264.1,143.6 264.5,143.7ZM85.6,155.4 86.4,159.4 84.1,156.5 82.1,155.7 85.6,155.4ZM322.2,149.4 320.5,150.3 319.4,149.1 319.9,148.8 322.2,149.4ZM511.5,154.1 513.1,156.4 511.6,155.3 511.1,153.8 512.7,154.6 511.5,154.1ZM648.6,152.2 649.1,153.3 647.4,153.0 647.4,152.5 648.6,152.2ZM674.9,122.9 676.2,123.5 677.1,124.8 676.2,125.4 674.9,122.9ZM496.9,124.0 495.7,123.6 494.6,122.6 496.1,122.9 496.9,124.0ZM653.1,130.6 652.3,132.1 650.1,130.7 650.4,128.5 648.4,126.6 648.8,125.3 650.7,126.3 653.1,130.6ZM315.5,142.1 318.0,140.3 316.8,143.1 315.5,142.1ZM254.8,140.2 257.1,140.3 256.2,141.9 254.3,143.1 253.8,138.8 254.8,140.2ZM265.7,136.4 265.7,138.3 264.2,137.4 264.2,135.5 265.7,136.4ZM295.5,139.5 296.2,140.3 294.9,140.3 295.5,139.5ZM264.6,134.8 265.9,132.8 265.6,135.4 264.6,134.8ZM488.7,133.3 490.6,134.2 488.3,134.2 488.7,133.3ZM492.5,131.2 493.7,132.0 493.0,135.1 490.6,131.9 492.5,131.2ZM497.0,128.5 497.8,130.9 495.7,128.4 497.0,128.5ZM490.3,130.5 485.4,130.0 484.4,128.8 487.9,128.7 490.3,130.5ZM304.2,115.3 305.1,117.4 307.9,120.2 307.2,122.2 308.1,122.5 306.4,126.3 303.7,127.0 301.9,126.1 303.7,124.2 305.6,125.4 305.2,124.2 301.2,122.9 299.7,119.8 304.2,115.3ZM493.2,117.0 495.1,119.0 493.3,120.3 491.9,118.7 493.2,117.0ZM672.3,119.1 674.3,121.6 673.9,123.8 672.3,119.1ZM498.1,116.9 498.7,118.8 497.5,119.4 494.1,116.7 498.1,116.9ZM677.4,113.4 678.4,114.4 676.2,116.9 676.0,119.6 673.5,119.9 676.1,115.5 674.2,114.7 674.9,109.1 677.5,110.1 677.4,113.4ZM110.1,207.3 110.0,211.3 105.5,210.5 106.7,210.4 108.6,204.9 110.1,207.3ZM108.1,200.1 111.2,205.6 111.0,207.6 105.9,200.1 108.1,200.1ZM111.1,166.4 112.0,167.4 108.6,166.8 109.3,165.8 110.4,166.9 111.1,166.4ZM687.4,184.3 686.1,184.7 686.1,182.9 687.3,183.2 687.4,184.3ZM210.4,183.6 210.5,184.4 208.4,182.5 210.4,183.6ZM230.5,184.2 232.3,184.7 230.2,185.0 230.5,184.2ZM213.4,183.2 214.4,184.0 214.5,184.7 214.0,184.7 213.4,183.2ZM209.2,181.6 209.4,182.6 208.1,181.8 209.2,181.6ZM236.0,179.4 236.9,179.6 236.7,180.9 236.0,179.4ZM214.5,182.5 216.6,183.7 216.6,184.7 214.5,182.5ZM216.4,182.3 218.0,182.9 218.8,184.5 218.2,184.4 216.4,182.3ZM232.8,183.0 233.2,183.6 232.6,183.9 232.8,183.0ZM222.0,181.0 225.1,183.2 223.5,184.0 221.8,182.4 222.0,181.0ZM216.8,179.9 219.3,181.1 218.4,181.3 216.8,179.9ZM765.1,178.6 765.4,178.6 765.1,179.1 765.1,178.6ZM200.7,179.1 203.5,182.4 202.5,183.3 195.8,179.4 192.5,179.6 194.3,176.9 196.0,176.7 200.7,179.1ZM290.6,179.6 292.0,179.8 291.2,180.6 290.6,179.6ZM231.5,175.5 233.3,179.4 232.0,183.3 229.7,182.8 229.0,181.6 229.7,181.3 228.4,180.9 229.7,179.3 229.0,178.8 224.9,179.7 224.6,178.1 228.0,175.9 230.2,176.4 231.5,175.5ZM547.6,178.4 548.1,178.8 547.6,179.5 547.6,178.4ZM553.0,178.6 553.7,179.1 552.2,178.6 553.0,178.6ZM208.9,179.7 206.8,179.6 206.8,177.6 207.8,177.4 208.9,179.7ZM222.9,176.8 221.8,180.2 219.1,179.8 218.1,178.6 220.6,176.2 221.7,177.3 221.8,176.2 222.9,176.8ZM667.9,173.2 667.6,174.3 666.9,173.5 667.9,173.2ZM645.9,169.0 645.3,171.7 643.7,172.2 643.5,171.7 645.0,171.0 645.9,169.0ZM189.5,175.2 188.9,178.5 189.4,180.5 188.0,181.4 184.8,178.4 184.3,171.8 185.8,171.9 189.5,175.2ZM189.3,169.7 189.6,174.6 186.6,171.7 181.9,170.5 180.2,167.7 189.3,169.7ZM711.3,147.3 713.7,150.3 712.8,154.8 710.2,158.8 705.4,160.1 703.9,154.7 707.2,150.0 711.3,147.3ZM642.6,163.4 643.5,164.4 642.9,165.2 642.6,163.4ZM647.1,157.4 648.1,157.9 646.8,158.5 647.1,157.4ZM173.0,157.4 175.5,161.0 174.3,164.4 172.5,165.7 169.8,165.3 167.9,161.8 168.4,159.1 173.0,157.4ZM111.9,224.0 113.7,219.0 117.7,218.3 118.8,219.2 118.8,221.3 123.3,228.3 122.6,229.0 125.4,232.0 125.5,234.8 124.0,232.6 125.1,235.4 122.0,236.0 116.5,232.2 111.9,224.0ZM133.9,241.4 136.9,247.6 132.1,245.3 130.6,242.9 131.3,240.6 133.9,241.4ZM150.2,262.4 150.6,263.7 149.9,263.2 150.2,262.4ZM147.7,262.9 149.2,266.7 143.8,259.3 143.6,256.1 144.5,255.5 149.4,260.3 149.5,262.3 147.7,262.9ZM139.7,249.7 144.3,255.1 142.8,256.4 140.3,256.7 139.7,249.7ZM686.6,227.1 687.6,228.1 685.7,228.5 686.6,227.1ZM586.8,264.8 585.9,266.3 587.5,267.4 587.6,268.8 585.0,267.5 585.8,269.4 584.1,271.9 586.7,274.4 588.8,274.6 591.0,277.6 593.1,277.8 591.0,279.4 593.1,280.1 593.8,282.8 596.8,282.6 595.5,281.0 596.9,281.2 598.1,283.9 598.0,287.8 596.8,288.8 593.4,286.3 595.4,288.3 595.2,289.7 592.0,287.9 584.7,289.4 582.2,290.4 581.0,292.5 580.9,294.2 582.6,296.0 581.8,296.7 574.1,296.7 571.1,294.9 569.6,292.5 570.7,284.8 571.7,284.7 572.6,281.7 565.1,278.1 565.1,276.3 563.2,275.9 557.5,270.0 557.8,267.8 561.3,263.9 561.7,258.2 560.7,256.3 559.7,256.5 561.6,255.2 560.6,253.6 555.5,252.3 551.7,253.6 544.1,259.2 545.3,262.8 548.5,265.1 548.0,270.0 548.9,274.6 547.2,277.9 547.0,282.0 547.3,288.5 549.0,292.9 547.7,296.6 546.2,297.4 545.3,303.0 547.8,307.0 549.2,312.5 546.5,310.2 542.0,311.9 538.3,311.4 536.1,313.8 534.5,314.1 532.2,312.2 531.4,313.1 530.4,311.2 528.5,311.5 527.1,307.1 530.4,298.3 529.8,295.1 531.8,291.3 532.9,279.6 531.9,280.5 529.1,274.3 529.8,269.7 526.0,268.6 518.5,271.3 515.3,261.8 517.0,261.4 517.7,257.4 515.4,257.2 515.1,255.5 516.1,252.6 518.3,253.0 522.7,249.1 522.7,244.1 524.3,240.2 526.9,239.2 526.3,224.9 528.9,222.3 530.5,217.2 534.7,212.7 536.2,216.7 536.9,217.5 537.2,216.7 535.2,209.4 536.0,202.5 533.5,202.0 532.6,200.4 533.5,199.4 535.6,201.5 536.9,201.2 537.8,198.6 535.7,195.2 537.4,194.3 538.2,190.5 540.6,189.7 540.9,185.3 544.5,183.7 545.6,180.1 546.8,180.3 546.9,182.9 551.4,184.4 553.2,180.6 556.0,178.9 556.4,173.8 558.2,172.9 558.2,173.8 561.6,173.4 565.3,175.4 569.0,174.0 569.0,176.7 571.7,178.8 578.5,178.0 579.8,179.6 581.3,178.7 584.7,179.8 589.1,179.6 597.0,183.6 599.4,180.7 603.8,181.4 603.7,180.5 606.1,181.8 618.8,183.4 625.8,179.7 627.8,176.3 631.9,176.1 632.3,174.9 630.7,174.2 631.0,172.8 636.7,170.6 636.5,168.5 639.7,165.4 643.5,166.4 643.4,168.3 645.0,170.3 642.3,172.3 638.0,180.5 633.3,183.9 630.3,189.9 626.4,192.0 612.6,194.7 604.8,193.5 601.5,189.7 580.8,190.4 576.0,191.5 572.0,189.0 570.2,190.3 565.2,190.4 562.0,191.9 557.5,191.5 553.6,189.4 549.7,189.5 547.5,190.4 542.7,196.2 539.9,204.7 541.8,213.1 545.1,218.0 546.5,218.8 548.2,218.1 550.0,219.5 553.5,227.9 556.6,226.8 556.9,227.8 562.1,228.1 564.1,223.8 570.0,217.2 572.4,216.0 574.3,218.7 578.5,219.1 582.1,218.5 584.2,215.3 598.6,215.2 599.2,214.6 594.7,213.0 601.5,211.1 608.1,212.9 608.9,216.7 607.0,220.8 604.8,220.5 601.9,216.7 600.2,217.9 596.8,218.0 594.4,222.2 587.4,229.9 583.7,232.3 577.2,233.4 573.8,238.2 571.1,238.6 568.8,236.3 566.9,235.6 565.9,236.3 566.9,237.1 566.8,239.8 568.0,238.2 571.5,243.3 574.0,243.6 576.5,245.7 580.2,251.9 580.3,253.9 583.9,257.3 585.7,257.8 585.6,260.8 589.5,263.0 588.6,264.9 586.8,264.8ZM259.0,276.7 256.4,286.0 258.1,289.4 257.3,296.5 258.2,298.9 255.7,316.6 254.6,317.9 254.3,316.6 252.0,316.2 251.4,313.6 249.7,313.2 245.6,308.9 244.8,311.4 243.6,311.6 244.3,314.0 243.1,314.5 244.3,315.2 243.3,315.7 232.1,309.6 230.7,311.2 234.3,318.4 231.2,318.6 230.8,316.8 219.9,306.3 219.8,304.9 218.0,304.4 217.8,302.1 214.5,300.3 214.1,299.1 213.1,299.6 209.8,297.2 208.3,297.4 203.5,292.4 198.4,289.9 186.3,279.8 184.4,272.9 172.7,265.0 166.5,254.8 162.1,251.7 158.5,246.7 156.7,243.2 157.7,240.7 157.2,237.8 153.1,232.4 151.4,226.6 148.1,225.3 148.7,224.1 147.3,223.0 148.3,221.0 146.0,216.3 136.5,206.3 135.2,201.0 132.7,198.4 126.8,195.2 122.8,194.7 122.0,188.0 121.0,187.6 120.8,184.5 119.6,183.4 116.8,172.9 114.2,168.7 115.1,169.3 116.4,167.6 115.5,165.0 114.5,164.2 114.2,165.5 110.7,161.3 105.4,159.2 99.1,154.6 94.9,154.4 93.2,151.8 92.1,142.7 88.1,141.1 85.4,135.7 83.4,134.9 77.7,126.4 75.2,125.0 69.6,124.4 64.0,117.6 60.2,115.5 51.3,107.2 44.0,94.1 45.1,91.8 44.5,88.4 48.6,86.9 50.2,87.9 52.2,87.5 57.8,89.8 61.8,94.1 68.1,95.7 79.5,94.5 84.5,97.1 90.5,95.2 98.2,102.2 99.9,109.1 102.8,109.3 105.5,111.5 105.3,115.9 103.7,116.6 103.6,117.8 105.3,116.5 106.1,118.4 108.1,118.4 113.5,121.7 115.9,125.5 123.6,129.1 131.2,135.1 135.0,136.4 137.2,139.8 139.6,141.0 139.1,146.1 140.2,147.9 139.5,145.9 141.1,145.5 142.5,149.4 142.4,146.7 144.1,145.8 148.7,154.5 156.3,159.2 158.9,163.5 156.0,155.8 157.7,154.0 161.0,154.2 161.3,155.6 166.3,159.5 168.5,165.8 175.0,166.8 182.4,172.3 184.2,179.5 188.5,183.9 190.6,185.2 197.5,185.5 201.7,189.7 201.5,191.2 191.6,196.4 190.1,195.3 188.6,195.1 191.6,196.8 198.1,194.6 207.2,189.3 210.8,191.3 212.1,193.8 212.9,193.1 214.6,194.1 216.0,200.1 212.6,201.0 211.5,200.3 211.5,202.1 205.4,205.2 209.8,204.2 208.7,206.8 206.9,207.3 212.0,208.7 208.4,210.4 207.5,209.0 208.3,211.5 206.9,213.9 216.6,221.5 219.1,219.5 224.2,221.5 227.5,220.6 230.7,235.4 229.9,238.7 231.3,237.2 232.7,238.4 231.8,240.4 233.1,239.4 233.7,240.9 236.3,240.2 237.7,242.5 235.1,246.6 232.1,248.0 234.2,247.4 234.3,251.2 231.4,253.1 230.6,255.5 234.6,251.8 237.3,245.8 238.6,247.5 239.6,246.5 252.7,248.3 252.4,251.9 255.6,253.8 256.2,258.0 260.3,259.4 261.6,264.2 258.0,268.1 256.4,273.5 259.0,276.7ZM865.3,238.2 848.4,232.2 863.8,233.1 878.0,236.0 870.7,238.0 866.8,237.2 865.3,238.2ZM811.8,249.2 811.3,250.3 809.8,248.6 810.1,248.5 811.8,249.2ZM831.3,245.9 831.0,249.0 830.4,248.1 831.3,245.9ZM827.7,240.1 828.5,240.8 827.2,243.1 826.7,241.7 827.7,240.1ZM824.7,234.8 824.9,235.9 823.5,238.9 823.4,236.6 824.7,234.8ZM842.2,229.5 846.7,229.7 841.9,230.2 842.2,229.5ZM465.4,264.4 466.2,277.9 461.8,281.3 460.3,273.0 460.9,269.9 462.4,266.5 465.4,264.4ZM660.8,268.3 659.8,265.0 661.8,262.2 664.0,263.6 668.4,261.4 674.4,261.2 681.7,263.9 682.2,265.4 680.8,265.4 681.3,266.7 685.4,267.7 684.5,272.9 673.9,277.3 664.1,272.6 660.8,268.3ZM737.8,266.7 730.2,266.1 731.3,268.8 729.7,269.3 721.7,266.8 719.2,267.1 719.6,265.0 717.5,264.1 713.9,267.0 713.6,268.6 709.7,269.2 705.4,264.2 703.6,263.9 703.3,261.3 701.8,262.6 698.5,271.1 698.6,266.5 696.8,263.5 702.1,261.3 702.4,259.7 701.4,259.4 703.5,257.1 717.3,257.2 721.1,256.1 722.1,259.0 723.5,259.2 728.0,255.8 730.8,255.6 739.3,259.5 746.9,259.6 751.8,262.6 753.3,268.1 756.3,268.7 757.5,271.5 756.8,277.3 740.0,269.5 737.8,266.7ZM695.4,263.3 695.6,264.9 692.9,264.5 694.1,263.1 695.4,263.3ZM699.1,258.3 699.9,258.8 698.9,260.4 696.5,260.6 699.1,258.3ZM278.2,258.6 277.2,260.6 274.5,259.3 276.3,257.8 278.2,258.6ZM281.3,256.5 281.7,258.2 280.3,257.6 281.3,256.5ZM472.0,243.7 470.4,251.1 468.9,250.0 466.1,250.5 465.9,252.2 467.9,251.5 467.3,257.2 465.3,260.1 462.8,256.5 462.1,260.0 465.3,262.7 463.3,263.1 463.8,264.6 463.4,265.3 462.5,265.6 463.4,264.5 462.2,264.9 459.4,272.2 433.3,283.7 432.1,282.6 432.2,273.7 430.4,270.4 431.0,267.0 429.5,270.0 425.4,268.3 427.3,264.2 423.7,267.6 422.2,266.9 422.4,263.8 420.8,267.1 416.3,269.1 412.6,269.1 412.2,263.5 409.7,263.5 407.3,265.1 406.1,263.3 407.0,265.4 400.7,258.5 400.3,260.7 398.8,262.1 400.4,263.3 392.8,268.3 390.9,268.9 387.0,266.5 384.1,266.6 377.7,271.4 376.2,270.7 376.7,261.2 374.7,256.1 375.1,254.8 373.5,257.9 374.1,258.9 371.4,260.3 367.3,258.5 359.7,261.7 355.1,260.5 359.3,258.0 358.7,257.7 353.2,261.6 351.8,257.5 350.2,257.5 345.3,260.1 344.1,257.9 344.9,255.7 344.2,253.1 343.1,252.4 345.6,250.4 344.4,250.7 343.2,248.7 341.9,239.0 338.1,236.5 340.7,232.9 340.9,226.1 338.6,224.5 338.7,222.3 336.7,221.7 334.8,219.4 335.3,217.4 333.5,219.7 330.5,217.2 328.6,216.9 327.8,218.2 325.5,217.1 325.3,213.3 329.4,214.7 330.1,214.3 327.1,213.0 328.0,211.9 322.8,210.6 322.0,207.4 322.7,207.2 322.0,205.2 321.0,205.2 321.7,204.1 324.5,204.7 323.2,199.3 326.0,199.8 323.3,197.8 322.0,195.1 318.4,193.2 318.6,187.7 317.1,183.4 319.6,180.9 318.5,176.7 322.9,175.0 325.3,172.1 322.7,174.8 319.7,175.7 321.5,169.3 327.0,163.8 325.7,164.4 326.8,161.3 331.6,160.0 332.9,158.3 330.6,162.2 331.1,164.0 332.8,164.4 333.2,168.1 336.9,171.9 338.4,172.1 341.0,175.7 343.4,176.5 345.3,180.1 351.1,183.0 355.5,181.9 357.6,179.8 364.0,178.5 369.4,179.6 370.1,180.8 372.5,179.4 376.5,179.8 378.2,177.7 381.9,177.1 383.7,172.4 383.2,171.3 389.4,168.6 399.5,168.6 400.5,169.7 399.2,171.7 401.8,171.4 408.0,174.1 410.5,173.7 412.5,175.4 418.2,171.2 421.9,170.7 423.5,171.6 427.5,169.9 430.4,171.4 433.4,166.1 433.5,163.4 436.6,161.9 436.8,159.2 435.6,159.3 435.1,157.3 435.6,155.1 438.3,154.3 438.4,152.9 444.1,149.8 443.0,148.1 441.1,147.8 442.1,144.8 441.3,143.4 444.8,139.2 446.2,140.3 449.3,139.4 450.4,132.9 452.0,131.4 450.9,127.4 451.8,122.8 450.8,121.6 453.1,116.4 455.4,115.5 456.9,112.2 460.4,114.6 462.5,112.4 466.2,112.3 468.2,114.2 470.4,112.1 471.8,113.4 484.3,112.9 488.7,116.3 491.3,116.8 490.4,117.6 487.5,116.6 487.9,118.0 493.8,121.8 490.5,121.4 494.4,122.8 495.7,124.4 494.0,124.4 496.5,125.9 495.0,127.3 492.6,127.4 490.9,126.7 489.4,124.2 490.2,127.9 481.8,127.1 480.6,128.1 484.0,127.7 484.0,128.9 484.9,130.2 488.9,131.3 487.2,135.1 485.4,135.3 489.1,136.6 489.6,138.0 492.3,138.3 491.3,140.3 493.7,140.7 490.9,141.6 494.7,142.0 492.4,143.5 495.7,144.8 496.5,147.9 501.6,153.3 501.2,155.6 499.1,156.4 498.3,158.1 496.5,157.9 498.0,159.0 494.8,159.1 497.5,160.2 497.1,162.0 498.5,163.6 500.9,164.3 502.5,166.9 508.5,170.3 509.1,172.1 512.3,173.0 517.1,178.8 519.7,178.8 520.2,180.5 516.0,183.9 513.3,183.1 507.7,183.9 501.9,181.8 499.8,178.4 497.9,177.7 500.7,184.0 498.1,183.3 494.9,185.2 489.4,197.8 490.6,200.6 488.7,204.8 489.9,207.0 488.8,210.5 492.6,208.4 491.1,210.1 492.0,210.4 490.6,212.1 491.5,212.6 491.0,213.8 489.7,214.0 492.3,214.7 492.5,215.6 489.8,216.0 488.9,217.5 487.6,216.8 486.8,218.0 485.6,216.2 485.0,218.2 479.2,224.8 476.4,225.2 474.9,220.5 474.7,224.4 475.8,224.9 475.2,227.3 471.4,228.9 470.8,232.5 464.4,235.8 468.8,235.5 469.2,240.8 465.7,243.4 467.4,242.8 468.2,244.1 472.0,243.7ZM286.8,257.7 289.9,256.5 290.1,257.1 288.2,259.0 286.8,257.7ZM292.2,259.1 290.9,258.3 292.1,257.4 293.4,251.2 296.7,250.5 304.0,253.6 305.9,257.0 304.1,260.1 304.2,262.7 301.8,263.2 301.3,264.6 299.6,264.8 297.4,261.0 296.3,263.3 292.1,264.6 292.9,262.6 291.9,261.5 292.2,259.1ZM772.0,252.7 773.1,252.3 771.5,253.0 772.0,252.7ZM268.7,259.4 259.7,256.4 258.5,254.3 258.9,250.0 256.6,247.9 255.6,243.0 251.3,241.3 246.1,242.7 242.6,240.9 243.1,238.7 247.5,236.4 246.9,233.2 249.4,231.2 251.9,230.5 254.1,233.1 253.0,234.4 255.7,235.9 253.9,230.6 257.9,229.8 260.7,231.5 260.7,233.6 263.6,237.8 264.0,243.6 266.4,248.6 276.7,251.3 274.4,252.6 272.2,257.4 272.3,258.9 274.8,260.1 274.4,261.8 270.6,262.1 268.7,259.4ZM659.5,243.6 661.8,248.8 660.3,249.2 658.1,244.6 657.3,241.1 658.7,239.3 660.0,240.3 659.5,243.6ZM614.3,238.2 614.9,238.7 614.2,239.1 614.3,238.2ZM617.5,240.4 617.7,241.5 616.8,241.0 617.5,240.4ZM626.0,239.7 627.4,239.9 627.4,240.8 626.0,239.7ZM613.0,238.0 613.3,239.0 613.3,239.3 613.0,238.0ZM740.6,234.9 747.1,233.6 748.6,236.3 746.9,238.6 748.7,239.3 747.5,240.3 746.8,239.0 745.1,240.9 742.5,241.3 734.3,237.6 740.6,234.9ZM615.7,237.5 617.4,240.0 615.9,239.8 615.7,237.5ZM313.5,234.3 314.5,233.9 315.6,234.1 315.2,234.3 313.5,234.3ZM648.0,235.5 659.9,235.7 666.9,236.4 658.6,238.6 648.6,239.0 648.6,237.6 646.7,237.0 648.0,235.5ZM601.9,235.1 603.1,236.5 601.5,238.0 601.9,235.1ZM627.7,233.4 633.8,232.8 641.0,235.3 642.2,235.2 642.6,233.7 643.7,234.1 643.9,235.8 646.0,234.8 646.4,237.7 641.0,237.8 640.3,238.9 636.6,237.9 631.1,240.1 628.1,240.1 626.6,236.5 627.7,233.4ZM607.3,233.5 607.6,234.3 605.6,235.7 605.6,235.0 607.3,233.5ZM610.5,229.7 612.0,234.1 609.9,234.2 609.5,231.3 610.5,229.7ZM319.3,231.5 317.2,233.3 315.9,231.6 318.0,230.7 319.3,231.5ZM692.5,226.6 702.5,231.3 702.5,233.9 690.7,234.6 687.6,232.6 688.6,228.3 689.8,229.0 692.5,226.6ZM603.0,226.0 597.5,231.7 596.2,228.9 596.4,226.3 598.3,223.5 603.8,222.9 604.9,224.5 604.0,225.4 604.6,227.9 607.3,224.5 611.0,225.7 610.6,228.7 609.1,230.0 607.2,230.2 606.5,228.4 605.6,228.6 604.9,232.6 602.2,231.5 603.7,229.7 603.0,226.0ZM959.5,382.1 957.1,381.0 947.3,369.8 939.8,363.8 939.6,362.4 941.2,361.6 941.2,359.0 942.6,358.7 943.0,357.7 941.2,358.5 940.8,360.9 939.5,361.9 927.9,364.0 925.1,362.9 924.9,360.3 924.4,359.6 925.8,359.5 924.3,359.0 924.5,361.5 918.3,365.8 916.9,362.3 918.5,361.4 918.3,358.1 919.9,357.3 921.9,351.2 918.9,349.9 917.3,346.7 913.3,344.0 923.1,344.9 924.8,343.0 921.2,344.2 916.9,342.9 911.2,338.4 918.6,336.9 921.5,339.0 923.8,339.5 913.7,334.3 913.6,332.9 916.6,334.1 909.3,328.0 905.2,318.3 908.1,316.7 904.2,316.5 903.2,315.5 907.3,313.6 901.4,314.6 901.1,311.8 902.2,310.7 901.2,308.1 900.0,309.6 898.3,307.7 898.5,306.6 896.3,307.2 896.2,305.1 894.6,305.5 891.6,303.6 891.5,302.4 890.4,303.0 887.6,301.6 887.4,300.5 885.4,300.3 885.6,298.7 884.4,300.3 883.0,298.9 881.8,299.2 882.0,297.8 880.8,298.9 878.9,298.4 879.4,297.4 876.6,298.6 859.0,290.1 848.6,288.6 844.6,289.2 833.0,282.4 833.6,279.2 838.3,279.6 839.4,278.7 833.5,278.2 830.5,280.5 826.7,277.4 826.3,280.4 822.8,278.1 823.9,276.7 822.5,274.9 822.2,276.4 820.8,275.9 819.8,277.1 816.8,271.8 815.9,272.6 816.6,274.4 814.1,273.5 812.8,269.7 814.0,268.1 813.8,264.3 816.9,261.7 818.6,262.3 817.3,260.8 817.2,258.5 813.4,262.4 812.6,268.3 811.0,268.6 810.3,267.6 809.8,268.9 811.8,270.9 808.2,274.4 809.1,277.3 805.0,281.3 798.2,281.8 795.9,278.8 794.6,273.6 795.1,272.6 797.6,272.9 798.6,271.1 796.4,268.7 796.2,265.6 793.4,266.6 791.1,262.1 786.5,258.9 779.5,258.6 780.9,256.1 779.2,255.8 783.6,254.5 782.2,254.4 783.2,253.7 786.2,253.5 788.6,253.9 788.4,254.9 791.7,254.3 794.6,256.3 800.7,249.6 804.8,248.3 807.8,250.5 807.6,253.5 808.9,249.9 809.0,252.8 809.5,250.4 810.4,251.8 812.7,250.8 813.6,254.3 814.3,250.2 816.3,253.0 816.4,249.5 814.9,248.8 817.0,248.5 818.2,249.5 817.3,248.2 820.1,247.8 818.0,247.6 819.3,246.5 817.3,246.8 819.0,245.9 819.0,244.1 818.6,245.5 815.8,245.2 819.0,243.4 817.9,243.3 818.8,242.2 812.9,244.7 811.9,244.8 811.9,243.7 811.0,244.9 805.9,244.1 798.9,245.7 796.3,244.9 793.8,246.1 791.2,243.7 786.1,245.3 781.0,241.7 782.5,240.0 780.5,240.4 778.8,237.9 778.6,236.1 780.5,233.5 778.3,234.1 777.7,233.0 779.6,230.8 776.1,232.2 775.8,230.0 774.5,231.4 774.1,230.2 768.6,230.0 767.7,228.0 765.5,227.5 766.7,229.1 764.1,230.5 762.5,229.1 759.0,228.7 760.6,225.5 763.6,224.3 765.1,221.6 765.8,218.3 764.9,216.4 777.5,213.8 783.0,208.7 788.7,206.9 794.2,207.2 799.5,208.9 807.8,214.5 819.9,214.7 823.4,217.3 820.7,219.2 825.6,227.0 824.3,231.2 821.7,233.7 823.3,246.4 826.6,250.4 829.3,257.2 830.7,256.7 829.7,250.8 830.9,249.3 832.8,250.2 834.0,259.2 835.4,259.6 837.0,258.0 836.4,262.7 838.0,265.3 839.3,264.8 839.7,266.6 842.2,267.2 849.8,267.1 852.0,264.1 855.0,262.6 855.1,261.1 858.5,259.3 860.5,254.2 865.3,251.2 867.6,244.7 870.7,243.8 872.1,245.0 875.0,245.0 879.6,242.5 883.6,242.1 884.7,241.2 884.1,239.0 882.0,237.8 882.5,235.9 896.8,229.4 901.5,232.2 913.3,235.8 916.9,239.0 922.1,240.3 935.6,247.1 943.2,246.4 946.6,249.1 947.5,247.9 954.9,250.0 954.5,252.7 959.5,252.0 959.5,326.7 957.0,334.1 959.5,337.9 959.5,382.1ZM847.4,212.7 855.6,215.0 857.4,214.1 863.9,221.3 865.9,221.1 867.6,222.5 862.9,224.5 857.7,223.7 855.3,216.8 853.2,217.7 849.7,215.1 849.2,215.9 847.4,212.7ZM840.0,220.4 838.5,222.7 836.0,220.6 837.6,218.7 839.1,219.8 838.6,221.4 840.0,220.4ZM685.2,212.4 686.4,215.9 685.6,216.1 683.1,215.4 684.3,212.3 685.2,212.4ZM690.5,206.0 693.8,209.6 692.3,212.7 693.6,214.4 697.0,214.3 698.0,215.3 696.6,217.2 695.1,217.8 692.5,215.0 689.2,216.3 689.4,212.8 685.9,209.9 686.3,206.8 687.5,206.6 688.9,208.3 690.5,206.0ZM229.4,206.6 232.0,209.3 230.2,212.3 228.4,211.5 227.1,213.2 226.7,210.9 225.1,209.5 225.7,208.0 226.8,206.9 226.9,208.6 229.4,206.6ZM753.6,208.7 752.8,210.6 751.4,210.6 751.9,209.3 749.2,210.5 750.1,208.8 753.6,208.7ZM736.9,208.9 738.3,208.9 737.6,210.0 736.9,208.9ZM577.1,208.0 577.9,210.2 574.7,209.6 572.8,210.9 575.0,208.0 577.1,208.0ZM684.7,209.8 682.3,210.5 682.0,208.8 682.2,205.8 684.3,205.0 685.9,205.6 684.7,209.8ZM214.3,205.4 215.1,206.9 209.2,207.3 211.2,204.5 214.3,205.4ZM580.6,206.6 580.5,208.1 577.2,207.6 578.5,206.2 580.6,206.6ZM582.8,207.7 581.4,208.0 581.5,205.4 581.9,205.3 582.8,207.7ZM758.8,207.1 758.1,208.3 754.7,208.8 753.8,205.8 751.6,206.7 750.9,208.7 750.5,205.2 747.5,205.5 744.3,204.0 748.5,204.0 748.1,202.5 746.8,202.8 746.9,203.8 745.9,203.3 745.6,202.1 746.8,201.6 747.2,202.5 747.2,201.6 755.3,201.0 756.0,200.1 761.1,200.8 765.3,202.9 766.9,205.8 764.8,207.8 762.0,206.5 759.6,207.2 757.6,205.1 755.9,204.8 754.3,201.9 752.3,201.9 755.0,205.8 757.7,205.9 758.8,207.1ZM228.1,205.7 229.9,206.2 228.1,206.2 228.1,205.7ZM586.9,204.8 587.5,206.9 584.6,203.8 586.9,204.8ZM583.5,203.9 584.7,205.5 582.9,204.7 583.5,203.9ZM730.7,202.7 730.8,204.3 725.9,199.0 730.7,202.7ZM571.5,203.7 571.9,202.5 573.0,202.9 572.5,204.0 571.5,203.7ZM111.0,196.8 116.1,196.8 117.0,197.8 110.8,198.2 111.0,196.8ZM196.8,194.2 197.7,193.7 198.5,193.8 197.5,194.3 196.8,194.2ZM688.0,192.4 688.3,193.7 687.2,194.3 686.7,193.0 688.0,192.4ZM205.9,187.5 205.6,189.2 202.8,189.2 203.6,186.1 205.9,187.5ZM227.2,192.6 228.1,194.2 226.8,192.7 227.2,192.6ZM236.5,203.0 240.1,205.9 238.3,205.8 238.7,206.6 234.3,204.2 230.6,205.4 228.7,204.1 231.3,199.4 235.3,203.8 236.5,203.0ZM689.0,197.2 689.1,200.8 688.0,199.9 688.2,197.1 689.0,197.2ZM229.9,198.6 229.5,199.5 228.2,198.2 228.3,196.5 229.9,198.6ZM231.0,195.5 234.1,199.3 229.8,195.1 231.0,195.5ZM323.4,225.2 322.9,226.2 322.0,226.0 322.3,225.6 323.4,225.2ZM324.4,224.0 325.2,224.0 324.5,224.5 324.4,224.0ZM761.1,220.0 759.2,227.1 755.2,224.8 753.0,219.5 757.8,217.8 760.7,218.3 761.1,220.0ZM706.1,218.9 707.9,220.7 706.6,220.4 706.1,218.9ZM739.1,223.3 737.2,224.7 737.5,223.9 734.9,224.0 737.2,222.8 739.1,223.3ZM693.8,224.3 693.3,225.4 689.2,224.7 690.9,223.4 693.8,224.3ZM334.5,219.7 335.5,222.8 330.0,225.8 328.3,225.1 329.5,219.5 334.5,219.7ZM758.3,215.6 756.4,217.4 748.0,218.6 749.6,216.0 750.4,216.8 756.4,216.4 756.1,215.1 758.3,215.6ZM826.5,185.4 826.9,184.7 826.9,185.0 826.5,185.4ZM201.1,186.8 201.5,188.5 200.7,186.8 201.1,186.8ZM688.6,179.1 688.0,175.8 690.8,170.5 691.6,165.0 699.1,156.1 701.1,156.6 696.9,163.0 700.3,165.6 700.3,173.9 697.8,177.0 692.8,180.0 692.7,181.6 694.8,183.6 697.4,183.5 699.9,178.3 703.6,176.9 703.5,175.3 701.8,174.9 704.1,172.2 708.7,169.2 714.4,168.6 713.7,171.1 715.0,173.1 714.0,178.6 706.0,182.1 706.0,183.5 704.6,183.5 704.3,184.5 707.3,187.1 713.6,188.9 713.8,193.1 716.5,193.8 718.0,195.8 709.2,192.1 705.2,192.2 699.2,190.3 697.6,193.5 698.4,197.1 697.7,199.5 700.9,208.3 704.6,214.2 708.8,218.2 705.0,217.3 705.0,215.9 700.6,214.0 697.7,208.1 693.4,204.6 694.3,193.7 691.5,191.7 690.5,188.8 692.5,183.4 690.2,182.3 689.8,178.9 688.6,179.1ZM687.6,187.5 687.7,184.9 688.4,184.9 688.9,186.7 687.6,187.5ZM210.1,186.0 210.4,186.6 209.4,187.5 209.5,186.9 210.1,186.0ZM224.3,185.8 225.4,186.5 225.5,187.5 224.3,185.8ZM234.5,185.0 235.1,185.3 234.8,185.7 234.5,185.0ZM201.5,184.8 202.3,184.8 201.8,185.6 201.5,184.8ZM225.7,185.8 224.1,185.5 223.9,184.4 225.5,184.1 225.7,185.8ZM209.8,184.5 208.7,187.1 206.9,184.7 207.4,182.3 209.8,184.5ZM194.9,179.7 200.7,183.4 200.6,186.0 197.9,184.2 191.2,184.4 188.1,182.5 190.0,180.9 189.8,177.3 191.1,177.5 192.4,180.0 194.9,179.7Z',s='<defs><pattern id="net" width="44" height="44" patternUnits="userSpaceOnUse"><path d="M44 0H0V44" fill="none" stroke="#669db4" opacity=".14"/></pattern></defs>'+rect(0,0,1000,510,'url(#net)');
+ for(let i=9;i>=0;i-=3)s+='<path transform="translate(0 '+i+')" d="'+path+'" fill="'+(i?'#489c9e':'#80ccae')+'" stroke="'+(i?'#489c9e':'#f6ffff')+'" stroke-width="1.2"/>';
+ const coords=[[112,150,160,57],[276,325,169,416],[397,346,476,440],[615,291,766,135]];
+ areas.forEach(({k,s:v,d},i)=>{let o=coords[+k.match(/^Area (\d)$/)?.[1]-1];if(!o)return;let [x,y,u,b]=o,c=ac(k),active=!area||area===k;
+ s+='<g class="click" role="button" tabindex="0" aria-label="'+esc(k)+'" data-pick="'+i+'" opacity="'+(active?1:.55)+'"><path d="M'+x+' '+y+' L'+u+' '+b+'" stroke="'+c+'" stroke-width="3"/><circle pointer-events="none" class="pulse" cx="'+x+'" cy="'+y+'" r="15" fill="'+c+'" opacity=".38"/><circle cx="'+x+'" cy="'+y+'" r="12" stroke="white" stroke-width="4" fill="'+c+'"/>'+rect(u-104,b-38,208,90,'#12527021',14)+'<rect class="plate" x="'+(u-104)+'" y="'+(b-44)+'" width="208" height="90" fill="white" stroke="'+c+'" rx="14"/>'+txt(u,b-17,k+'  ·  '+distinct(d,1)+' gudang',17,c)+txt(u,b+18,short(v),25)+'</g>'
+ });
+ return svg(s+txt(892,481,'INDONESIA',14,'#52839c'))
+}
+const poly=(p,c)=>'<polygon points="'+p+'" fill="'+c+'"/>',g=(x,y,v)=>'<g transform="translate('+x+' '+y+')">'+v+'</g>';
+function box(x,y,w,h,c,d=9){
+ const top='0,0 '+d+','+(-d*.64)+' '+(w+d)+','+(-d*.64)+' '+w+',0',side=w+',0 '+(w+d)+','+(-d*.64)+' '+(w+d)+','+(h-d*.64)+' '+w+','+h;
+ return g(x,y,rect(0,0,w,h,c)+poly(top,c)+poly(top,'#ffffff55')+poly(side,c)+poly(side,'#09264352'))
+}
+const oval=(x,y,r,h,c)=>'<ellipse cx="'+x+'" cy="'+y+'" rx="'+r+'" ry="'+h+'" fill="'+c+'"/>';
+function obj(type,x,y,c){
+ let s='';
+ if(type===6||type===7||type===8){
+  let f=type===6?'#315471':type===7?'#293c4b':'#829fb0';
+  s+=oval(3,-2,21,21,'#16374a')+oval(0,0,21,21,f)+oval(0,0,15,15,'#bcd2de')+oval(0,0,10,10,'#334c63')+oval(0,0,6,6,'#dbeaf1');
+  if(type===6)for(let j=10;j<20;j+=3)s+='<circle r="'+j+'" fill="none" stroke="#678b97" stroke-width="1"/>';
+  if(type===8)for(let j=0;j<8;j++)s+=oval(13*Math.cos(j*.785),13*Math.sin(j*.785),2.6,2.6,'#657c91')
+ }else if(type===9||type===10){
+  s=box(-18,-15,32,36,type===9?'#376981':'#258580');
+  for(let j=-13;j<14;j+=7)s+=rect(j,11,4,7,'#efc05e');
+  s+=type===9?oval(-2,0,11,11,'#1d414a')+oval(-3,-2,8,8,'#fd7461'):rect(-12,-10,18,16,'#213941')+rect(8,-10,3,6,'#c5ed96')
+ }else if(type===0){
+  for(let z=0;z<10;z++)s+='<g transform="rotate('+z*36+')">'+rect(-4,-22,8,9,'#47657e',1)+'</g>';
+  s+=oval(0,0,18,18,'#395a74')+oval(0,-2,16,16,'#a6c0cf')+oval(0,-2,11,11,'#637f94')+oval(0,-2,6,6,'#1f4053')
+ }else if(type===1){
+  s+=box(-18,-13,33,31,'#294053')+rect(-18,-12,33,7,'#eaaf34')+rect(-13,-18,6,5,'#f06850')+rect(6,-18,6,5,'#637280')+poly('-1,-3 -8,7 -2,7 -4,15 6,3 0,3 3,-3','#ffe06a')
+ }else if(type===2||type===3){
+  let r=type===2?15:18,f=type===2?'#f8b43b':c;
+  s+=oval(0,15,r,5,f)+rect(-r,-15,r*2,30,f)+rect(6,-15,r-6,31,'#10294422');
+  if(type===2)for(let u=-12;u<14;u+=4)s+=rect(u,-12,1.6,26,'#b66a22');
+  else s+=rect(-r,-7,r*2,14,'#e9f2f6')+txt(0,4,'OIL',11);
+  for(let a of [-15,15])s+='<path d="M-'+r+' '+a+'q'+r+' 10 '+(2*r)+' 0" stroke="#29455a" stroke-width="3" fill="none"/>';
+  s+=oval(0,-15,r,5,'#bdcfda')+oval(0,-15,type===2?8:3,3,'#38576b')
+ }else if(type===4){
+  s+=rect(-9,-16,18,12,'#244561',4)+rect(-6,-13,12,6,'#f5eede')+box(-19,-8,36,26,'#e25841')+rect(-19,0,36,5,'#234155')+rect(-5,0,9,8,'#e0ecf6')
+ }else s+=box(-17,-15,32,32,'#c69158')+rect(-5,-15,8,32,'#ecc48b')+rect(-15,-6,12,8,'white');
+ return g(x,y,s)
+}
+function warehouse(){
+ let s=rect(0,0,1000,515,'#e3f1f6')+poly('0,346 80,278 1000,278 1000,520 0,520','#c2d6df')+poly('0,0 80,0 80,278 0,346','#aec8d7');
+ for(let i=0;i<1200;i+=67)s+='<path d="M'+i+' 276l-270 244" stroke="#a7c1ce" stroke-width="1.4"/>';
+ for(let y=305;y<520;y+=45)s+=rect(0,y,1000,1,'#acc6d2');
+ for(let x=100;x<980;x+=145)s+=box(x,9,130,30,'#91c6d8',3)+rect(x+3,11,124,5,'#d8f6ff')+rect(x+62,9,5,30,'#f2fbff');
+ s+=rect(0,47,1000,6,'#8eaabc')+rect(0,411,1000,5,'#fff4bf')+rect(0,500,1000,5,'#fff4bf');
+ for(let x=20;x<1000;x+=84)s+=rect(x,460,41,4,'#ffffff');
+ let step=Math.min(231,932/Math.max(1,cats.length)),width=step-39;
+ cats.forEach(({k,s:v,d},i)=>{
+ let x=481+(i-cats.length/2)*step+10,c=palette[i%6],type=['mechanical','electrical','filter','lubric','tool'].findIndex(t=>k.toLowerCase().includes(t)),name=['Mekanik','Elektrik','Filter','Pelumas & kimia','Perkakas'][type]||k.slice(0,16);
+ let a=poly('-5,332 '+(width+15)+',332 '+(width+66)+',302 38,302','#2b547835');
+ a+=box(19,108,width,201,'#8aaabb',8)+rect(22,109,width-6,197,'#647f92');
+ const levels=groups(d,9).slice(0,3);
+ for(let j=0;j<3;j++){
+  let y=174+j*72;a+=box(0,y,width,10,'#e47e32',27);
+  if(!levels[j])continue;
+  let item=levels[j].k,kind=[/wirerope|cable/i,/tyre/i,/bearing/i,/switch|sensor/i,/card|plc/i].findIndex(rx=>rx.test(item));
+  let label=item.split(',')[0].slice(0,18);
+  a+='<g role="button" tabindex="0" data-level="'+j+'" data-rack="'+i+'"><title>'+esc(item)+' · '+rp(levels[j].s)+'</title>'+rect(6,y-61,width-10,70,cat===k&&sub===item?'#c9f9fa':'transparent');
+  const count=Math.max(1,Math.floor((width-7)/50));
+  for(let u=0;u<count;u++)a+=obj(kind<0?type:kind+6,9+(width-5)*(u+.5)/count,y-27,c);
+  a+=rect(10,y-4,width-14,18,'#ffffff',3)+txt(width/2+3,y+10,label,13,'#14394f')+'</g>'
+ }
+ for(let z of [0,width-5]){a+=box(z,99,8,231,'#174b69',8);for(let h=112;h<325;h+=15)a+=rect(z+2,h,3,4,'#91aab7')}
+ a+=box(-3,68,width+9,36,c,10)+txt(width/2,92,name,Math.min(18,width/9),'white');
+ a+='<rect class="plate" x="-5" y="342" width="'+(width+21)+'" height="59" rx="10" fill="'+(cat===k?c:'white')+'" stroke="'+c+'" stroke-width="2"/>'+txt(width/2+5,366,short(v),20,cat===k?'white':c)+txt(width/2+5,388,distinct(d,4)+' material',15,cat===k?'white':'#38566b');
+ s+='<g class="click" tabindex="0" role="button" data-pick="'+i+'" aria-label="'+esc(k)+'" opacity="'+(!cat||cat===k?1:.52)+'">'+g(x,0,a)+'</g>'
+ });
+ let f=oval(84,73,92,10,'#163e5636')+box(6,36,90,31,'#f8a92d',14)+box(18,9,59,32,'#32566a',12)+rect(24,13,47,22,'#a4ddea')+box(13,5,69,7,'#f7ab31')+box(92,4,7,67,'#183b54');
+ for(let i of [25,80])f+=oval(i,65,15,15,'#142f44')+oval(i,65,8,8,'#c4d2d9')+oval(i,65,4,4,'#45647b');
+ f+='<g class="lift">'+rect(98,62,61,5,'#19384f')+box(105,25,43,37,'#bb8051',12)+rect(121,25,9,37,'#f6d29a')+'</g>';
+ return svg(s+'<g class="fork">'+g(51,410,f)+'</g>',515)
+}
+go()
+</script></html>
+"""
+    return template.replace("__INVENTORY__",payload.replace("<",r"<"))
+
 def tampil_3d(inv,cut,r=None):
     import streamlit.components.v1 as components
-    html3d=grafik_3d(inv,cut,r)
-    components.html(html3d,height=700,scrolling=True)
-    if r is not None:
-        st.download_button("Unduh visualisasi 3D interaktif",html3d.encode("utf-8"),f"BIMA_3D_{cut}.html",mime="text/html")
-        st.caption("File HTML memuat semua area dalam laporan. Filter di grafik hanya mengubah tampilan.")
-    else:
-        st.caption("Grafik mengikuti filter pivot di atas. Pilihan di dalam grafik hanya mengubah grafik.")
-
+    pilihan=st.radio("Tampilan",["Peta dan gudang","Pelabuhan 3D","Grafik batang"],horizontal=True,key="modelatlas"+str(r is None),label_visibility="collapsed")
+    atlas=pilihan=="Peta dan gudang"
+    html3d=jelajah(inv,cut) if atlas else grafik_3d(inv,cut,r,pilihan=="Pelabuhan 3D")
+    components.html(html3d,height=830 if atlas else 820 if pilihan=="Pelabuhan 3D" else 700,scrolling=True)
+    if atlas:
+        st.caption("File HTML memuat rincian material seluruh pilihan awal. Filter di dalam peta hanya mengubah tampilan. Gunakan untuk keperluan internal.")
+    if r is None:
+        st.caption("Tampilan mengikuti filter Pivot Persediaan di atas.")
+    st.download_button("Unduh visualisasi interaktif",html3d.encode("utf-8"),f"BIMA_{pilihan.replace(' ','_')}_{cut}.html",mime="text/html",key="unduhatlas"+str(r is None))
 
 def pivot(inv, cut):
     d = inv[["Gudang", "Area", "Kategori", "Nilai"]].copy()
@@ -1612,7 +1985,7 @@ def pivot(inv, cut):
             "Ada baris tanpa pemetaan. Nilainya tetap masuk dalam total. Periksa Plant dan Master Material."
         )
     if st.toggle("Visualisasi 3D", value=True, key="grafik3dpivot"):
-        tampil_3d(d,cut)
+        tampil_3d(inv.loc[d.index].copy(),cut)
     s = d.groupby("Area").Nilai.sum()
     g = d.groupby("Gudang").Nilai.sum()
     l, h = dua()
@@ -1848,6 +2221,7 @@ def panel_evaluasi(r, cut):
         st.info("Unggah file BIMA dengan Input_GI, Input_MP dan Input_ParamGI untuk evaluasi stok.")
         return
     import streamlit.components.v1 as components
+    ruang_panel(r,cut,"Evaluasi Stok")
     page = dasbor_evaluasi(r,cut)
     st.download_button("Unduh dasbor interaktif untuk penggunaan internal",page.encode("utf-8"),
                        f"Evaluasi_BIMA_{cut}.html",mime="text/html")
@@ -1889,6 +2263,7 @@ def panel_pola(r, cut):
     pola = st.multiselect("Tampilkan detail kategori", POLA)
     if pola:
         df = df[df.Pola.isin(pola)]
+    ruang_panel(r,cut,"Pola Pergerakan",fs=df)
     st.caption(f"Detail untuk {angka_id(len(df),0)} pasangan. Laporan Excel lengkap tersedia di menu Unduh.")
     if df.empty:
         st.info("Tidak ada pasangan yang cocok dengan filter.")
@@ -1897,6 +2272,293 @@ def panel_pola(r, cut):
     st.dataframe(view, hide_index=True, width="stretch", height=430)
     st.download_button("Unduh detail terfilter (CSV)", view.to_csv(index=False).encode("utf-8-sig"),
                        f"FSMN_{p.Akhir:%Y%m%d}.csv", mime="text/csv")
+
+
+def ruang_data(r,cut,menu=None,fs=None,inv=None,scope="Semua area"):
+    import json
+    import pandas as pd
+    pages={}
+    def add(menu_key,kind,title,caption,note,records):
+        if menu and menu_key!=menu:return
+        pages[menu_key]=dict(kind=kind,title=title,caption=caption,note=note,rows=records)
+    def row(name,value,*fields,**kw):
+        return dict(n=str(name),v=float(value),info=list(fields),**kw)
+    def money(v):
+        return "Rp"+angka_id(v,2)
+    def count(v):
+        return angka_id(v,0)
+    if not menu or menu=="Ringkasan":
+        add("Ringkasan","flow","Arus persediaan bulanan","Saldo akhir mutasi",
+            "Pilih bulan untuk melihat nilai masuk dan keluar. Gerakan truk hanya ilustrasi.",
+            [row(BULAN[int(x.Bulan)-1],x.Akhir,["Saldo awal",money(x.Awal)],["Masuk",money(x.Masuk)],["Keluar",money(x.Keluar)],["Perubahan",money(x.Akhir-x.Awal)],a=x.Masuk,b=x.Keluar) for x in r["Mutasi bulanan"].itertuples()])
+    if not menu or menu=="Stok dan mutasi":
+        d=r["Inventory"] if inv is None else inv
+        z=d.groupby("Site",dropna=False).Nilai.sum().sort_values(ascending=False)
+        add("Stok dan mutasi","site","Stok per lokasi",scope,
+            "Tumpukan mewakili nilai saldo relatif terhadap lokasi terbesar. Pilih lokasi untuk melihat kategori.",
+            [row(str(k).replace("BIMA Site ",""),v,*[[str(c),money(a)] for c,a in g.groupby("Kategori").Nilai.sum().sort_values(ascending=False).items()],code=", ".join(map(str,g.Plant.unique()))) for k,v in z.items() for g in [d[d.Site==k]]])
+    if not menu or menu=="Evaluasi Stok":
+        if "Evaluasi plant" in r:
+            e=r["Evaluasi plant"].sort_values("PrioritasRp",ascending=False)
+            add("Evaluasi Stok","flag","Lokasi prioritas evaluasi","Nilai stok prioritas",
+                "Bendera menandai saldo prioritas positif. Tinggi tumpukan mengikuti nilai prioritas. Filter dasbor lanjutan berlaku terpisah.",
+                [row(x.Plant,x.PrioritasRp,["Area",x.Area],["Saldo plant",money(x.Saldo)],["Porsi prioritas",angka_id(100*x.PrioritasRp/x.Saldo,2)+"%" if x.Saldo>0 else "Tidak tersedia"],["Pasangan material dan plant",count(x.Pasangan)],code=str(x.Site).replace("BIMA Site ","")) for x in e.itertuples()])
+    if not menu or menu=="Pola Pergerakan":
+        if "FSN" in r:
+            f=r["FSN"] if fs is None else fs
+            p=r["Parameter GI"].iloc[0]
+            add("Pola Pergerakan","belt","Pola pemakaian material","Pasangan material dan plant",
+                f"GI {p.Awal:%d/%m/%Y} sampai {p.Akhir:%d/%m/%Y}. Kecepatan konveyor menggambarkan kelas F, M, S, N secara ilustratif.",
+                [row(k,len(g),["GI aktual",count(g.GIAktual.sum())],["Nilai neto GI",money(g.NilaiNet.sum())],["Jumlah plant",count(g.Plant.nunique())],["Porsi pasangan",angka_id(len(g)*100/max(1,len(f)),2)+"%"]) for k in POLA for g in [f[f.Pola==k]] if len(g)])
+    if not menu or menu=="Umur":
+        d=r["Umur site"]
+        add("Umur","age","Umur persediaan","Nilai stok per kelompok umur",
+            "Tinggi tumpukan menunjukkan nilai relatif. Jam menandai kelompok umur, bukan waktu operasional.",
+            [row(x.Umur,x.Jumlah,*[[str(k),money(v)] for k,v in d[d.Umur==x.Umur].groupby("Area").Jumlah.sum().sort_values(ascending=False).items()]) for x in r["Umur"].itertuples()])
+    if not menu or menu=="Penyerapan":
+        add("Penyerapan","tank","Penyerapan stok lama","Realisasi kumulatif",
+            "Tinggi isi menunjukkan persentase realisasi. Garis target menandai 100%. Area tanpa target tidak dihitung persentasenya.",
+            [row(x.Area,x.Realisasi,["Target",money(x.Target) if x.Target>0 else "Belum tersedia"],["Selisih dari target",money(x.Realisasi-x.Target) if x.Target>0 else "Tidak tersedia"],["Bulan ini",money(x.BulanIni)],["Stok tersisa",money(x.Jumlah)],a=x.Realisasi/x.Target if x.Target>0 else None) for x in r["Kinerja area"].itertuples()])
+    if not menu or menu=="Nonpenyelenggara":
+        add("Nonpenyelenggara","pair","Stok nonpenyelenggara","Saldo akhir",
+            "Dua palet tiap area membandingkan saldo awal dan akhir. Jumlah peti menggambarkan nilai relatif, bukan kuantitas.",
+            [row(x.Area,x.Jumlah,["Saldo awal",money(x.Awal)],["Pembelian",money(x.Pembelian)],["Penyerapan",money(x.Penyerapan)],["Perubahan",money(x.Jumlah-x.Awal)],a=x.Awal) for x in r["Non area"].itertuples()])
+    if not menu or menu=="Pemeriksaan":
+        d=r["Selisih stok"]
+        add("Pemeriksaan","check","Pemeriksaan selisih stok","Selisih kuantitas",
+            "Hanya baris pada laporan Selisih stok. Nilai rupiah dan kuantitas diperiksa terpisah. Nol rupiah belum tentu berarti kuantitas sama.",
+            [row(x.Material,x.BedaQty,["Plant",x.Plant],["Jenis",x.Jenis],["Kuantitas inventory",angka_id(x.Qty,6)],["Sisa mutasi",angka_id(x.Sisa,6)],["Selisih rupiah",money(x.BedaRp)],a=x.Qty,b=x.Sisa,code=x.Plant) for x in d.itertuples()])
+    def extra(key,kind,title,caption,note,rows):
+        if key in pages and rows:
+            pages[key].setdefault("more",[]).append(dict(kind=kind,title=title,caption=caption,note=note,rows=rows))
+    if "Ringkasan" in pages:
+        history=r["Dashboard"].groupby(["Tahun","Bulan"]).Nilai.sum()
+        for year in sorted(r["Dashboard"].Tahun.dropna().unique(),reverse=True):
+            extra("Ringkasan","stock","Saldo bulanan "+str(int(year)),"Saldo riwayat gudang",
+                  "Riwayat dari tabel Dashboard. Pilih bulan untuk membandingkan dengan tahun sebelumnya bila tersedia.",
+                  [row(BULAN[int(m)-1],v,["Sumber","Dashboard"],["Tahun sebelumnya",money(history[y-1,m]) if (y-1,m) in history else "Tidak tersedia"]) for (y,m),v in history.items() if y==year and 1<=m<=12 and (int(y),int(m))<=(cut.year,cut.month)])
+    if "Stok dan mutasi" in pages:
+        d=r["Inventory"] if inv is None else inv
+        extra("Stok dan mutasi","stock","Komposisi per kategori",scope,"Tiap kelompok peti mewakili nilai satu kategori.",
+              [row(k,v,["Kode material",count(d.loc[d.Kategori==k,"Material"].nunique())],["Porsi saldo",angka_id(v*100/d.Nilai.sum(),2)+"%" if d.Nilai.sum() else "Tidak tersedia"],code=str(k).replace("Sparepart ","").replace("Consumable Part ","")) for k,v in d.groupby("Kategori").Nilai.sum().sort_values(ascending=False).items()])
+    if "Evaluasi Stok" in pages:
+        d=r["Evaluasi stok"]
+        for field,label in [("Kategori","kategori"),("Area","area")]:
+            extra("Evaluasi Stok","flag","Prioritas per "+label,"Nilai prioritas","Bendera menandai nilai prioritas positif.",
+                [row(k,v,["Saldo",money(d.loc[d[field]==k,"Nilai"].sum())],["Pasangan prioritas",count(((d[field]==k)&(d.PrioritasRp>0)).sum())]) for k,v in d.groupby(field).PrioritasRp.sum().sort_values(ascending=False).items()])
+    if "Umur" in pages:
+        d=r["Umur site"]
+        for k,v in d.groupby("Area"):
+            vals=v.groupby("Umur").Jumlah.sum()
+            extra("Umur","age","Umur stok · "+str(k),"Nilai kelompok umur","Porsi dihitung terhadap nilai stok pada area terpilih.",
+                [row(j,vals[j],["Porsi area",angka_id(vals[j]*100/vals.sum(),2)+"%" if vals.sum() else "Tidak tersedia"]) for j in UMUR+["Belum diketahui"] if j in vals])
+        z=d[d.Umur==">1 tahun"].groupby(["Site","Plant"]).Jumlah.sum().sort_values(ascending=False)
+        extra("Umur","site","Stok di atas satu tahun","Saldo stok lama","Peringkat lokasi berdasarkan nilai yang berumur lebih dari satu tahun.",
+            [row(str(k).replace("BIMA Site ",""),v,["Plant",str(p)],code=str(p)) for (k,p),v in z.items()])
+    if "Penyerapan" in pages:
+        extra("Penyerapan","tank","Penyerapan per lokasi","Nilai realisasi","Garis pada tangki menandai target 100%. Nilai negatif ditampilkan dalam angka.",
+              [row(str(x.Site).replace("BIMA Site ",""),x.Realisasi,["Area",x.Area],["Target",money(x.Target)],["Stok tersisa",money(x.Jumlah)],a=x.Realisasi/x.Target if x.Target>0 else None) for x in r["Kinerja site"].sort_values("Realisasi",ascending=False).itertuples()])
+    if "Nonpenyelenggara" in pages:
+        d=r["Non umur"]
+        v=d.groupby("Umur").Jumlah.sum()
+        extra("Nonpenyelenggara","age","Umur stok nonpenyelenggara","Nilai kelompok umur","Pilih kelompok umur untuk melihat nilai per area.",
+              [row(k,v[k],*[[str(x.Area),money(x.Jumlah)] for x in d[d.Umur==k].itertuples()]) for k in UMUR+["Belum diketahui"] if k in v])
+    if "Pemeriksaan" in pages:
+        invtotal=r["Inventory"].Nilai.sum()
+        extra("Pemeriksaan","balance","Rekonsiliasi nilai rupiah","Selisih terhadap MB5B","Kemiringan menunjukkan arah selisih. Gunakan angka untuk melihat besar selisih, termasuk pecahan rupiah.",
+              [row(k,b-invtotal,["Inventory MB5B",money(invtotal)],[k,money(b)],["Selisih",money(b-invtotal)],a=invtotal,b=b) for k,b in [("Saldo akhir mutasi",r["Mutasi bulanan"].Akhir.iloc[-1]),("Laporan umur",r["Umur"].Jumlah.sum())]])
+    template=r"""<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BIMA | Ruang persediaan</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef4f8;color:#0d334c;font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1380px;margin:auto;background:white;border:1px solid #d6e4ea;border-radius:18px;overflow:hidden}
+header,nav,.tools,.bar,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,footer,.bar{justify-content:space-between;padding:15px 20px}
+header{background:#0c344d;color:white}h1,h2,p{margin:0}h1{font-size:22px;letter-spacing:-.6px}h2{font-size:19px;line-height:1.25;overflow-wrap:anywhere}label,.tag{font-weight:750;font-size:11px;color:#6ee5cf;letter-spacing:1.4px}
+button,select{font:inherit;font-weight:600;font-size:13px;border:1px solid #d3e3ec;border-radius:9px;padding:8px 12px;background:white;color:#164561;cursor:pointer;max-width:100%}header button{background:#21495f;border-color:#487087;color:white}
+button:hover,button.on{color:#005f5a;border-color:#0c9986;background:#e6fbf6}nav{padding:12px 15px;border-bottom:1px solid #d7e6ef}nav button{border-color:transparent;padding:7px 10px}nav button.on{background:#086e75;color:white}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 300px}#stage{min-width:0;background:linear-gradient(135deg,#f3fbff,#d4eaf4);position:relative;display:flex;flex-direction:column;justify-content:center}
+canvas{width:100%;height:400px;touch-action:pan-y;cursor:grab;display:block}canvas:active{cursor:grabbing}
+aside{border-left:1px solid #e2ebf1;padding:19px;overflow:auto;max-height:490px}small,footer,p,#caption{color:#537082;font-size:12px}aside .tag{color:#008179;display:block;margin:3px 0 7px}#value{display:block;font-size:clamp(17px,1.65vw,23px);font-weight:760;color:#04766f;letter-spacing:-.65px;margin:4px 0 12px;overflow-wrap:anywhere}
+#details>div{padding:9px 0;border-top:1px solid #dfeaf0;display:grid;gap:2px}#details b{font-size:15px;overflow-wrap:anywhere}
+.bar{padding:9px 14px;background:#ffffffab;gap:5px}.bar button{padding:7px 12px}select{min-width:0;flex:1;max-width:72%}footer{border-top:1px solid #d8e8f1;gap:7px}footer p{max-width:760px;flex:1;min-width:240px}#hint{color:#335876;font-size:12px;text-align:center;padding:7px}
+[hidden]{display:none!important}button:disabled{opacity:.4;cursor:default}
+@media(max-width:760px){header .tools{width:100%}header .tools #sub{width:100%;max-width:none!important}header button{padding:7px 8px;font-size:12px}.grid{display:block}header,aside,footer{padding:13px}nav{gap:3px;padding:8px}nav button{font-size:12px;padding:6px}h1{font-size:18px}canvas{height:clamp(244px,58vw,380px)}#details{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}#details b{font-size:13px}#value{font-size:19px}#hint{font-size:11px}aside{max-height:none}.bar{padding:8px}}
+</style>
+<main><header><div><label id="date"></label><h1></h1></div><div class="tools"><select id="sub" aria-label="Jenis laporan" style="max-width:245px"></select><button id="motion">Jeda animasi</button><button id="angle">Tampak depan</button><button id="reset">Atur ulang</button></div></header>
+<nav></nav><div class="grid"><div id="stage"><div class="bar"><button id="prev" aria-label="Sebelumnya">‹</button><select id="pick" aria-label="Pilih rincian"></select><button id="next" aria-label="Berikutnya">›</button></div>
+<canvas role="img" aria-label="Ilustrasi tiga dimensi. Pilih rincian melalui daftar di atas."></canvas><div id="hint">Geser untuk memutar · Pilih objek untuk melihat rincian · M = miliar · jt = juta</div></div>
+<aside><div class="tag" id="tag"></div><h2></h2><p id="code"></p><div style="height:12px"></div><div id="caption"></div><strong id="value"></strong><div id="details"></div></aside></div>
+<footer><p id="note"></p><small id="number"></small></footer></main>
+<script>
+const data=__STATE__, $=id=>document.getElementById(id),cv=document.querySelector('canvas'),ctx=cv.getContext('2d'),pages=Object.keys(data.pages),fmt=(v,k=2)=>v.toLocaleString('id-ID',{maximumFractionDigits:k}),rp=v=>'Rp'+v.toLocaleString('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2}),abbr=v=>Math.abs(v)>=1e9?fmt(v/1e9)+' M':Math.abs(v)>=1e6?fmt(v/1e6)+' jt':Math.abs(v)>=1e3?fmt(v/1e3)+' rb':fmt(v);
+const colors=['#068f8a','#367ccd','#8e63c9','#db7530','#cf4860','#1686a9'];
+let view,rows=[],kind,idx=0,w=0,h=0,flat=false,depth=.23,run=!matchMedia('(prefers-reduced-motion: reduce)').matches,clock=0,frame,prev=0,hits=[],drag=null;
+$('date').textContent='BIMA   /   '+data.date;
+const nav=document.querySelector('nav');nav.hidden=pages.length<=1;
+pages.forEach(n=>{let b=document.createElement('button');b.textContent=n;b.onclick=()=>openPage(n);nav.append(b)});
+function openPage(n){
+ let choices=[data.pages[n],...(data.pages[n]?.more||[])];
+ $('sub').replaceChildren();$('sub').hidden=choices.length<2;
+ choices.forEach((v,i)=>$('sub').add(new Option(v.title,i)));
+ $('sub').onchange=()=>change(choices[+$('sub').value]);change(choices[0]);
+ function change(p){view=p;if(!view)return;
+ rows=view.rows;kind=view.kind;document.querySelector('h1').textContent=view.title;$('note').textContent=view.note;
+ [...nav.children].forEach(b=>b.classList.toggle('on',b.textContent===n));
+ $('pick').replaceChildren();rows.forEach((r,i)=>$('pick').add(new Option(r.n+(r.code?' · '+r.code:''),i)));
+ select(kind==='flow'?rows.length-1:0)}
+}
+function select(i){
+ idx=Math.max(0,Math.min(rows.length-1,i));let r=rows[idx];$('pick').selectedIndex=idx;$('prev').disabled=!idx;$('next').disabled=idx>=rows.length-1;
+ $('tag').textContent=['check','balance'].includes(kind)?'REKONSILIASI':'RINCIAN PILIHAN';
+ document.querySelector('h2').textContent=r?r.n:'Tidak ada baris';$('code').textContent=r?.code||'';
+ $('caption').textContent=r?view.caption:'';$('number').textContent=rows.length?(idx+1)+' dari '+rows.length:'';
+ $('value').textContent=!r?'':kind==='belt'?fmt(r.v):kind==='check'?fmt(r.v,6):rp(r.v);
+ $('details').replaceChildren();for(let [k,v] of r?.info||[]){let div=document.createElement('div'),a=document.createElement('small'),b=document.createElement('b');a.textContent=k;b.textContent=v;div.append(a,b);$('details').append(div)}
+ $('hint').textContent=(['flow','check','balance'].includes(kind)?'Geser untuk memutar':'Geser untuk memutar · Klik label untuk rincian')+' · M = miliar · jt = juta';draw()
+}
+$('pick').onchange=e=>select(+e.target.value);$('prev').onclick=()=>select(idx-1);$('next').onclick=()=>select(idx+1);
+function poly(p,c){ctx.beginPath();p.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();ctx.fillStyle=c;ctx.fill()}
+function line(a,b,c){ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.strokeStyle=c;ctx.stroke()}
+function draw(){
+ if(!w||!h)return;
+ const t=clock/1000, yaw=flat?0:depth+.046*Math.sin(clock*.0008),cs=Math.cos(yaw),sn=Math.sin(yaw),pitch=flat?.17:.41,up=Math.sqrt(1-pitch*pitch);
+ const scale=Math.min(w/1070,h/525);
+ ctx.save();ctx.clearRect(0,0,w,h);ctx.translate(w/2,h/2);ctx.scale(scale,scale);
+ const P=(x,z,y=0)=>[x*cs-z*sn,(x*sn+z*cs)*pitch-y*up+65];
+ const face=(pts,c)=>poly(pts.map(p=>P(...p)),c);
+ function bar(a,b,c,d=1){ctx.lineWidth=d;line(P(...a),P(...b),c)}
+ function base(x,z,y,l,d,c){face([[x-l/2,z-d/2,y],[x+l/2,z-d/2,y],[x+l/2,z+d/2,y],[x-l/2,z+d/2,y]],c)}
+ const white='#f8fcff',ink='#173b53',gold='#ff892e',blue='#147793',grey='#809cad';
+ function box(x,z,y,l,d,a,c){
+  const u=x-l/2,v=x+l/2,r=z-d/2,b=z+d/2,k=y+a,j=sn>0?v:u;
+  const side=[[j,r,y],[j,b,y],[j,b,k],[j,r,k]],front=[[u,b,y],[v,b,y],[v,b,k],[u,b,k]];
+  face(side,c);face(side,'#0b234751');face(front,c);base(x,z,k,l,d,c);base(x,z,k,l,d,'#ffffff45');
+ }
+ function dot(x,z,y,r,c){let [a,b]=P(x,z,y);ctx.fillStyle=c;ctx.beginPath();ctx.arc(a,b,r,0,7);ctx.fill()}
+ function letter(x,z,y,s,r,c){ctx.save();ctx.translate(...P(x,z,y));ctx.transform(cs,sn*pitch,0,up,0,0);ctx.font='800 '+r+'px Arial';ctx.fillStyle=c;ctx.textAlign='center';ctx.fillText(s,0,0);ctx.restore()}
+ hits=[];
+ function label(x,z,y,a,b,on=false,id=-1,max=210){
+  const [u,v]=P(x,z,y),fs=Math.min(29,Math.max(18,12/scale)),bw=Math.min(max,fs*11.3),bh=fs*2.85;
+  ctx.save();ctx.translate(u,v);ctx.shadowColor='#143c5925';ctx.shadowBlur=8;ctx.shadowOffsetY=4;ctx.fillStyle=on?ink:white;
+  ctx.beginPath();ctx.roundRect(-bw/2,-bh/2,bw,bh,12);ctx.fill();ctx.shadowBlur=ctx.shadowOffsetY=0;
+  ctx.textAlign='center';ctx.fillStyle=on?'#97f4de':blue;ctx.font='bold '+fs+'px Arial';ctx.fillText(a,0,-4,bw-14);
+  ctx.fillStyle=on?white:ink;ctx.font='bold '+(fs+2)+'px Arial';ctx.fillText(b,0,fs+1,bw-14);ctx.restore();
+  if(id>=0)hits.push({x:w/2+u*scale,y:h/2+v*scale,id,dx:max*.5*scale,dy:bh*.6*scale})
+ }
+ function crate(x,z,y,L,c){
+  box(x,z,y,L,L*.75,L*.78,c);box(x,z+L*.382,y,L*.19,1,L*.78,'#fff0c580');base(x,z,y+L*.79,L*.19,L*.75,'#ffe3b8');box(x-L*.28,z+L*.39,y+L*.38,L*.23,1,L*.18,white)
+ }
+ function pallet(x,z,width){box(x,z,1,width,99,12,'#9e6840');for(let j=-1;j<=1;j++)box(x+j*width*.38,z,11,width*.2,94,7,'#d89d55');box(x,z,18,width,100,6,'#e5b36f')}
+ function stack(x,z,width,V,max,c){
+  pallet(x,z,width);
+  let count=V>0?Math.max(1,Math.round(V/max*12)):0,L=Math.min(45,width/3.25);
+  for(let j=0;j<count;j++)crate(x+(j%3-1)*(L+1.6),z,24+Math.floor(j/3)*(L*.8),L,c)
+ }
+ function plate(x,z,y,L,D,c){base(x+12,z+11,y,L+7,D+6,'#1e40591c');box(x,z,y,L,D,10,c)}
+ const R=rows[idx],cap=w<540?3:5,offset=Math.floor(idx/cap)*cap,sub=rows.slice(offset,offset+cap),step=Math.min(332,910/Math.max(1,sub.length));
+ const peak=rows.reduce((m,r)=>Math.max(m,r.v,kind==='pair'?r.a:0),1);
+ const pc=Math.max(1.15,...(kind==='tank'?rows.map(r=>r.a||0):[]));
+ 
+ if(!R){ctx.fillStyle=ink;ctx.font='bold 24px Arial';ctx.textAlign='center';ctx.fillText(kind==='check'?'Tidak ada baris selisih pada laporan':'Tidak ada data untuk pilihan ini',0,0);ctx.restore();return}
+ box(0,0,-29,961,475,26,'#b3cdda');base(0,0,-2,963,475,'#f0f6f8');
+ for(let x=-450;x<=450;x+=75)base(x,0,-1,1,460,'#d7e6ec');
+ for(let z=-200;z<=200;z+=50)base(0,z,-1,950,1,'#d7e6ec');
+ for(let x of [-440,440])for(let z of [-201,199]){box(x,z,0,14,14,24,gold);box(x,z,13,15,15,5,white)}
+ if(kind==='flow'){
+  box(0,-103,0,415,205,155,'#bdd1dd');box(0,-103,152,435,221,16,ink);
+  for(let j=-1;j<=1;j++){let x=j*128;box(x,-2,0,112,5,106,ink);
+   for(let k=0;k<5;k++)box(x,2,83+k*5,110,5,4,grey);
+   for(let k=-1;k<=1;k++)crate(x+30*k,6,2,28,j===0?gold:'#139a9a');
+  }
+  box(0,3,114,270,5,34,blue);letter(0,7,123,'BIMA   /   '+R.n.toUpperCase(),20,white);
+  for(let x of [-300,300]){box(x,-115,1,13,13,150,grey);box(x,-115,151,62,21,9,ink);dot(x,-103,154,5,'#ffba54')}
+  base(0,125,0,955,102,'#657f91');for(let i=-430;i<=440;i+=59)base(i,125,1,32,3,white);
+  function truck(x,z,c,d){
+   base(x,z,1,162,48,'#18324b40');box(x,z,12,153,45,10,ink);box(x-24,z,22,106,46,53,c);letter(x-24,z+24,43,d,16,white);
+   box(x+53,z,22,45,43,49,white);box(x+59,z,42,35,44,20,blue);box(x+74,z,27,7,46,7,gold);
+   for(let off of [-61,-34,24,59]){dot(x+off,z+24,14,11,ink);dot(x+off,z+24,14,5,'#b2cddd')}
+  }
+  if(R.a>0)truck(-385+(t*44)%260,91,'#038f88','MASUK');
+  if(R.b>0)truck(92+(t*44)%285,151,'#cf692b','KELUAR');
+  label(-317,-113,188,'Masuk','Rp'+abbr(R.a));label(312,-113,188,'Keluar','Rp'+abbr(R.b));
+  label(0,239,18,'Saldo akhir','Rp'+abbr(R.v),true)
+ }else if(['check','balance'].includes(kind)){
+  const diff=kind==="balance"?Math.round(R.v*100)/100:R.b-R.a,top=Math.max(Math.abs(R.a),Math.abs(R.b),1),ang=diff===0?0:Math.sign(diff)*.12;
+  box(0,0,0,132,130,24,ink);box(0,0,20,28,27,148,blue);
+  bar([-270,0,165+270*ang],[270,0,165-270*ang],ink,15);dot(0,14,165,17,gold);
+  for(let j of [-1,1]){
+   let X=j*269,Y=165-j*270*ang,c=j===-1?'#3588c5':'#069d8a',val=j===-1?R.a:R.b;
+   for(let k of [-1,1])bar([X,0,Y],[X+k*95,0,Y-106],grey,4);
+   box(X,0,Y-119,196,109,14,c);
+   if(val!==0){for(let k=0;k<Math.max(1,Math.round(3*Math.abs(val)/top));k++)crate(X+(k-1)*44,13,Y-105,41,'#d49756')}
+   label(X,136,3,j===-1?'Inventory':kind==='balance'?R.n:'Sisa mutasi',kind==='balance'?'Rp'+abbr(val):fmt(val,6),false,-1,245)
+  }
+  label(0,-75,237,kind==='balance'?'Selisih rupiah':'Selisih kuantitas',kind==='balance'?rp(R.v):fmt(R.v,6),true,-1,256)
+ }else{
+ sub.forEach((r,j)=>{
+  const i=j+offset,x=(j-(sub.length-1)/2)*step,W=Math.min(206,step*.79),selected=i===idx,c=kind==='age'?['#159688','#258ab6','#e4a444','#e9733c','#bd4851'][i%5]:colors[i%6];
+  plate(x,-10,0,W+6,240,selected?'#7dd3c6':'#c9dce5');
+  let title=r.n,value='Rp'+abbr(r.v);
+  if(kind==='tank'){
+   const rad=Math.min(69,W*.39),el=(y,col)=>{let [a,b]=P(x,0,y);ctx.fillStyle=col;ctx.beginPath();ctx.ellipse(a,b,rad,rad*pitch,0,0,7);ctx.fill()};
+   const body=(lo,hi,col)=>{const [a,b]=P(x,0,hi);ctx.fillStyle=col;ctx.fillRect(a-rad,b,2*rad,(hi-lo)*up);el(lo,col);el(hi,col)};
+   const col=r.a>=1?'#0a9e8e':'#e39435';
+   body(14,235,'#bcd4e1');body(15,231,'#e4f2fa');
+   if(r.a>0){let fill=16+206*r.a/pc;body(16,fill,col);el(fill,r.a>=1?'#5fdfc8':'#ffc46e')}
+   let [a,b]=P(x,0,16+206/pc);ctx.strokeStyle=ink;ctx.lineWidth=3;ctx.setLineDash([7,4]);ctx.beginPath();ctx.ellipse(a,b,rad+2,(rad+1)*pitch,0,0,Math.PI);ctx.stroke();ctx.setLineDash([]);
+   ctx.fillStyle='#ffffff55';ctx.fillRect(a-rad*.72,P(x,0,220)[1],rad*.21,198*up);
+   el(236,'#87a8bc');el(239,white);el(241,'#c3dfe8');
+   value=r.a==null?'Tanpa target':fmt(r.a*100)+'%'
+  }else if(kind==='belt'){
+   const rate={F:1.15,M:.58,S:.21,N:0}[r.n[0]]||0;
+   for(let z of [-137,91])for(let a of [-1,1])box(x+a*W*.31,z,8,14,14,61,ink);
+   box(x,-22,63,W*.83,276,21,ink);
+   for(let z=-151;z<=111;z+=19)box(x,z,85,W*.81,9,5,grey);
+   for(let j=0;j<3;j++)crate(x,-114+j*85+(t*rate*85)%85,91,52,c);
+   box(x,118,61,W*.83,8,27,c);letter(x,123,67,r.n[0],21,white);
+   title=r.n[0]+' · '+r.n.split('(')[1]?.split(' ')[0];value=fmt(r.v)+' pasang'
+  }else if(kind==='pair'){
+   const m=W*.46;for(let k of [-1,1]){
+    let X=x+k*m*.55,v=k<0?r.a:r.v,C=k<0?'#7d9bbb':c;
+    pallet(X,0,m);
+    for(let a=0;a<Math.max(0,(v>0?Math.max(1,Math.round(5*v/peak)):0));a++)crate(X,0,26+a*34,42,C)
+    box(X,64,15,m,7,26,ink);letter(X,68,21,k<0?'Awal':'Akhir',15,white);
+   }
+  }else{
+   if(kind==='site'||kind==='flag'){
+    box(x,-109,10,W,87,93,'#a4bfce');box(x,-109,101,W+10,99,10,blue);box(x,-65,18,W*.7,4,66,ink);
+    if(kind==='flag'&&r.v>0){box(x,-88,111,5,5,105,ink);face([[x,-88,216],[x+57,-88,205+4*Math.sin(t*3)],[x,-88,182]],'#ed5c37')}
+    if(kind==='site')title=r.code||r.n;
+   }else if(kind==="age"){
+    let Y=202;dot(x,-87,Y,38,ink);dot(x,-87,Y,32,white);
+    for(let k=0;k<12;k++)dot(x+26*Math.sin(k*.524),-87,Y+26*Math.cos(k*.524),2,grey)
+    bar([x,-87,Y],[x,-87,Y+21],ink,4);
+    bar([x,-87,Y],[x+20*Math.sin((i+1)*1.15),-87,Y+20*Math.cos((i+1)*1.15)],c,5);dot(x,-87,Y,4,c);
+   }
+   if(kind==="stock"&&r.code)title=r.code; stack(x,23,W*.93,r.v,peak,c);
+  }
+  if(title.length>15)title=title.slice(0,14)+'…';label(x,193,12,title,value,selected,i,step*.91);
+ });
+ }
+ ctx.restore()
+}
+function resize(){w=cv.clientWidth;h=cv.clientHeight;let dpi=Math.min(devicePixelRatio||1,2);cv.width=w*dpi;cv.height=h*dpi;ctx.setTransform(dpi,0,0,dpi,0,0);draw()}
+function play(t){if(!run)return;if(t-prev>32){clock+=Math.min(100,t-prev);prev=t;draw()}frame=requestAnimationFrame(play)}
+function controls(){cancelAnimationFrame(frame);$('motion').textContent=run?'Jeda animasi':'Mulai animasi';$('angle').textContent=flat?'Sudut 3D':'Tampak depan';prev=performance.now();draw();if(run)frame=requestAnimationFrame(play)}
+$('motion').onclick=()=>{run=!run;controls()};$('angle').onclick=()=>{flat=!flat;controls()};$('reset').onclick=()=>{flat=false;depth=.23;clock=0;select(kind==='flow'?rows.length-1:0);controls()};
+cv.onpointerdown=e=>{drag={x:e.clientX,d:depth};cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(drag&&!flat){depth=Math.max(-.4,Math.min(.4,drag.d+(e.clientX-drag.x)*.004));draw()}};
+cv.onpointerup=e=>{if(drag&&Math.abs(e.clientX-drag.x)<6){let r=cv.getBoundingClientRect(),hit=hits.find(o=>Math.abs(e.clientX-r.left-o.x)<o.dx&&e.clientY-r.top<=o.y+o.dy&&e.clientY-r.top>o.y-h*.78);if(hit)select(hit.id)}drag=null};cv.onpointercancel=()=>drag=null;
+openPage(pages[0]);resize();controls();new ResizeObserver(resize).observe(cv)
+</script></html>
+"""
+    return template.replace("__STATE__",json.dumps(dict(date=cut.strftime("%d.%m.%Y"),pages=pages),ensure_ascii=False,default=str,allow_nan=False).replace("<",r"\u003c"))
+
+def ruang_panel(r,cut,menu,**kwargs):
+    import streamlit.components.v1 as components
+    if st.toggle("Tampilkan ilustrasi 3D",True,key="show3_"+menu):
+        content=ruang_data(r,cut,menu,**kwargs)
+        components.html(content,height=724,scrolling=True)
+
 
 
 def main():
@@ -1916,7 +2578,7 @@ def main():
         html(
             '<div class="mast"><strong>BIMA</strong><span>Manajemen persediaan</span><small>'
             + ("Simulasi · " if ss.get("sim") else "")
-            + (periode(ss.cut) if ready else "Laporan bulanan · v3.4")
+            + (periode(ss.cut) if ready else "Laporan bulanan · v4.0")
             + "</small></div>"
         )
     if not ready:
@@ -2080,7 +2742,14 @@ def main():
         ("Nonpenyelenggara", r["Non area"].Jumlah.sum(), "Saldo akhir periode"),
     ]
     if nav == "Visualisasi 3D":
-        tampil_3d(r["Inventory"],cut,r)
+        if st.radio("Kelompok visualisasi",["Laporan 3D","Peta, gudang dan pelabuhan"],horizontal=True,label_visibility="collapsed")=="Laporan 3D":
+            import streamlit.components.v1 as components
+            gallery=ruang_data(r,cut)
+            components.html(gallery,height=790,scrolling=True)
+            st.download_button("Unduh laporan 3D interaktif",gallery.encode("utf-8"),f"BIMA_Laporan_3D_{cut}.html",mime="text/html")
+            st.caption("File berisi data laporan dan rincian selisih stok. Gunakan untuk keperluan internal.")
+        else:
+            tampil_3d(r["Inventory"],cut,r)
         return
     if nav == "Evaluasi Stok":
         panel_evaluasi(r, cut)
@@ -2100,6 +2769,7 @@ def main():
             )
             + "</div>"
         )
+        ruang_panel(r,cut,"Ringkasan")
     if nav == "Edit data":
         st.subheader("Koreksi data sumber")
         st.caption(
@@ -2266,13 +2936,14 @@ def main():
                 st.caption("Riwayat belum tersedia.")
     elif nav == "Stok dan mutasi":
         pilih = st.selectbox(
-            "Wilayah untuk kedua grafik",
+            "Wilayah untuk stok per lokasi dan kategori",
             ["Semua area"] + sorted(x for x in r["Inventory"].Area.unique() if x),
             key="wilayahstok",
         )
         inv = r["Inventory"]
         if pilih != "Semua area":
             inv = inv[inv.Area == pilih]
+        ruang_panel(r,cut,"Stok dan mutasi",inv=inv,scope=pilih)
         a, b = dua()
         with a:
             st.subheader("Site dengan nilai stok terbesar")
@@ -2290,6 +2961,7 @@ def main():
             st.caption("Seluruh area · Januari sampai periode laporan")
             grouped(flow, "Bulan", {"Masuk": "#07837b", "Keluar": "#5577b0"})
     elif nav == "Umur":
+        ruang_panel(r,cut,nav)
         age = r["Umur site"]
         a, b = dua()
         with a:
@@ -2353,6 +3025,7 @@ def main():
                 age[age.Umur == ">1 tahun"].groupby("Site").Jumlah.sum(), 5, "#c47a32"
             )
     elif nav == "Penyerapan":
+        ruang_panel(r,cut,nav)
         a, b = dua()
         with a:
             st.subheader("Target dan realisasi kumulatif")
@@ -2389,6 +3062,7 @@ def main():
         elif (ra.Target > 0).any():
             insight("Semua area dengan target positif telah mencapai target kumulatif.")
     elif nav == "Nonpenyelenggara":
+        ruang_panel(r,cut,nav)
         z = r["Non area"]
         a, b = dua()
         with a:
@@ -2416,6 +3090,7 @@ def main():
             "PembelianExcel mengikuti cakupan kolom pembelian laporan asal. Pembelian mencakup seluruh site. Nilai penyerapan negatif menunjukkan pengurangan stok. Edit jadwal melalui sumber Plan."
         )
     elif nav == "Pemeriksaan":
+        ruang_panel(r,cut,nav)
         st.write(
             "Saldo mutasi dikurangi MB5B",
             rupiah(last.Akhir - r["Inventory"].Nilai.sum()),

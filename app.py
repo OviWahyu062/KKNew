@@ -70,6 +70,12 @@ S = {
 }
 
 
+S.update({
+    "GI": ("RAW_GI", 4, list(range(9)), "Material Nama Plant Site Gerak Reservasi Posting Qty Nilai"),
+    "MP": ("Kombinasi_MP", 4, list(range(4)), "Material Plant Site Nama"),
+    "ParamGI": ("Parameter GI", 1, list(range(7)), "Awal Akhir Bulan HariPerBulan DasarInterval BatasFast BatasMedium"),
+})
+
 def kosong():
     import pandas as pd
 
@@ -112,6 +118,8 @@ def normal(teks):
 def sumber(nama):
     token=normal(nama)
     for k,(asli,_,_,_) in S.items():
+        if k in ("GI", "MP", "ParamGI") and token != normal("Input_"+k):
+            continue
         if token==normal("Input_"+k):
             yield k,True
         elif token==normal(asli):
@@ -140,6 +148,8 @@ def tabel_input(rows, k, nama):
         raise ValueError(f"Header {nama} belum sesuai. Kolom yang diperlukan adalah {', '.join(cols)}.")
     def ambil_baris():
         for r in rows:
+            if k in ("GI", "MP", "ParamGI") and (idx[0]>=len(r) or r[idx[0]] in ("",None)) and any(v not in ("",None) for v in r):
+                raise ValueError(f"Kolom pertama {nama} kosong pada baris yang berisi data.")
             if idx[0]<len(r) and r[idx[0]] not in ("",None):
                 yield [r[i] if i<len(r) and r[i] is not None else "" for i in idx]
     it=ambil_baris()
@@ -340,13 +350,90 @@ def banding(x, y):
     return x.sub(y, fill_value=0)
 
 
+
+POLA = ["F (Fast Moving)", "M (Medium Moving)", "S (Slow Moving)", "N (Non Moving)"]
+
+
+def hitung_pola(data, out, cat):
+    """Hitung dari input mentah sesuai RAW_GI K, GI_Aggregat C:I dan FSN D:H."""
+    import pandas as pd
+    import numpy as np
+
+    if all(data[k].empty for k in ("GI", "MP", "ParamGI")):
+        return
+    if any(data[k].empty for k in ("GI", "MP")) or len(data["ParamGI"]) != 1:
+        raise ValueError("Lengkapi Input_GI, Input_MP dan satu baris Input_ParamGI.")
+    p = data["ParamGI"]
+    awal, akhir = [tanggal(p[c]).iloc[0] for c in ("Awal", "Akhir")]
+    m, hari, dasar, fast, medium = pd.to_numeric(p.iloc[0, 2:], errors="coerce").astype(float)
+    if not np.isfinite([m, hari, dasar, fast, medium]).all() or min(m, hari, dasar, medium) <= 0 or fast <= medium:
+        raise ValueError("Periksa Input_ParamGI. Nilai harus positif dan BatasFast harus melebihi BatasMedium.")
+    if (pd.isna(awal) or pd.isna(akhir) or awal.day != 1 or not akhir.is_month_end
+            or (akhir.year - awal.year)*12 + akhir.month - awal.month + 1 != m):
+        raise ValueError("Sesuaikan tanggal awal bulan, akhir bulan dan jumlah bulan di Input_ParamGI.")
+    m = int(m)
+    key = ["Material", "Plant"]
+    g, mp = data["GI"].copy(), data["MP"].copy()
+    for d in (g, mp):
+        for c in key + (["Gerak", "Reservasi"] if d is g else []):
+            d[c] = d[c].fillna("").astype(str).str.strip().str.upper().str.replace(r"^(\d+)\.0+$", r"\1", regex=True)
+            if d[c].eq("").any():
+                raise ValueError(f"Kolom {c} kosong di data GI atau MP. Periksa sumber.")
+    if mp.duplicated(key).any():
+        raise ValueError("Input_MP memiliki pasangan material dan plant ganda.")
+    if not g.Gerak.isin(["201", "202"]).all():
+        raise ValueError("Input_GI hanya menerima kode gerak 201 dan 202.")
+    g["Posting"] = tanggal(g.Posting)
+    if g.Posting.isna().any():
+        raise ValueError("Periksa tanggal Posting pada Input_GI.")
+    valid = g.Posting.between(awal, akhir)
+    cat("GI di luar periode yang dikeluarkan", (~valid).sum())
+    g = g.loc[valid].copy()
+    if g.empty:
+        raise ValueError("Tidak ada GI dalam periode Input_ParamGI.")
+    cat("Bulan observasi tanpa baris GI", m - g.Posting.dt.to_period("M").nunique())
+    for c in ["Qty", "Nilai"]:
+        g[c] = pd.to_numeric(g[c], errors="coerce")
+        if not np.isfinite(g[c]).all():
+            raise ValueError(f"Input_GI memuat {c} kosong atau tidak valid.")
+    # Kunci aktual Excel adalah material, plant dan reservasi, tanpa kuantitas.
+    saldo = g.groupby(key + ["Reservasi"], sort=False).Nilai.transform("sum")
+    g["Aktual"] = saldo.ne(0) & g.Gerak.eq("201")
+    g["Balik"] = g.Gerak.eq("202")
+    a = g.groupby(key, sort=False).agg(
+        Transaksi=("Gerak", "size"), Reversal202=("Balik", "sum"),
+        QtyNet=("Qty", "sum"), NilaiNet=("Nilai", "sum"), GIAktual=("Aktual", "sum")
+    ).reset_index()
+    a["QtyNet"] *= -1
+    a["NilaiNet"] *= -1
+    x = mp.merge(a, how="outer", on=key, validate="1:1", indicator=True)
+    if (x._merge == "right_only").any():
+        contoh_mp = x.loc[x._merge == "right_only", key].iloc[0]
+        raise ValueError(f"Tambahkan pasangan GI ke Input_MP, termasuk {contoh_mp.Material} / {contoh_mp.Plant}.")
+    x = x.drop(columns="_merge")
+    x[a.columns[2:]] = x[a.columns[2:]].fillna(0)
+    for c in ["Transaksi", "Reversal202", "GIAktual"]:
+        x[c] = x[c].astype(int)
+    x["IntervalHari"] = m * 30 / x.GIAktual.clip(lower=1)
+    x["IntervalBulan"] = x.IntervalHari / hari
+    x["FrekuensiTahunan"] = x.GIAktual * (12 / m)
+    f, t = x.FrekuensiTahunan, x.IntervalBulan
+    x["Pola"] = np.select([f.eq(0), (f > fast) & (t < 3*dasar),
+                           (f >= medium) & (t <= 6*dasar)], [POLA[3], POLA[0], POLA[1]], default=POLA[2])
+    out["Parameter GI"] = pd.DataFrame([[awal, akhir, m, hari, dasar, fast, medium]], columns=p.columns)
+    out["GI_Aggregat"] = x[key + ["Transaksi", "Reversal202", "QtyNet", "NilaiNet", "GIAktual", "IntervalHari", "FrekuensiTahunan"]]
+    out["FSN"] = x[["Material", "Plant", "Nama", "GIAktual", "FrekuensiTahunan", "IntervalHari", "IntervalBulan", "Pola", "Site", "Transaksi", "Reversal202", "QtyNet", "NilaiNet"]]
+    out["Rekap FSMN"] = x.groupby("Pola").agg(Pasangan=("Plant","size"), GIAktual=("GIAktual","sum"),
+                                              NilaiNet=("NilaiNet","sum")).reindex(POLA, fill_value=0).reset_index()
+
+
 def hitung(data, cut):
     import numpy as np
     import pandas as pd
 
     cut = pd.Timestamp(cut)
     yr, m = cut.year, cut.month
-    D = {k: v.copy() for k, v in data.items()}
+    D = {k: v.copy() for k, v in data.items() if k not in ("GI", "MP", "ParamGI")}
     out = {}
     cek = []
 
@@ -568,8 +655,11 @@ def hitung(data, cut):
         cat("Tidak ada mutasi pada bulan cut off", 1)
     if abs(mon.Akhir.iloc[-1] - inv.Nilai.sum()) > 1:
         cat("Selisih nilai mutasi dan MB5B di atas Rp1", 1)
+    hitung_pola(data, out, cat)
     out["Sumber"] = pd.DataFrame(
-        [[k, len(v), str(cut.date())] for k, v in D.items()],
+        [[k, len(v), str(out["Parameter GI"].Akhir.iloc[0].date())
+          if k in ("GI", "MP", "ParamGI") and "Parameter GI" in out else str(cut.date())]
+         for k, v in data.items()],
         columns=["Input", "Baris", "Cut off"],
     )
     out["Kontrol"] = pd.DataFrame(cek, columns=["Catatan", "Jumlah"])
@@ -726,6 +816,10 @@ def contoh():
         add("Target", "Area 1", site, *[i * 300000 for i in range(1, 13)])
     add("AwalNon", "Area 1", "Site Contoh", *([10000000] * 12))
     add("Plan", "Site Contoh", "A01", 2)
+    add("MP", "A01", "P01", "Site Contoh", "Filter")
+    add("ParamGI", dt.date(2025,1,1), dt.date(2026,8,31), 20, 30, 1, 4, 2)
+    for i in range(1, 9):
+        add("GI", "A01", "Filter", "P01", "Site Contoh", "201", str(i), dt.date(2026,i,1), -1, -50000)
     return d
 
 
@@ -1393,6 +1487,50 @@ def pivot(inv, cut):
     )
 
 
+def panel_pola(r, cut):
+    if "FSN" not in r:
+        st.info("Untuk menghitung pola pergerakan, unggah file gabungan berisi Input_GI, Input_MP dan Input_ParamGI.")
+        return
+    p = r["Parameter GI"].iloc[0]
+    st.subheader(f"Pemakaian selama {p.Bulan} bulan")
+    st.write(f"Periode GI {p.Awal:%d/%m/%Y} sampai {p.Akhir:%d/%m/%Y}. Posisi stok {cut:%d/%m/%Y}.")
+    if p.Akhir.date() != cut:
+        st.info("Periode GI mengikuti Input_ParamGI. Mengubah tanggal posisi stok tidak menggeser periode GI.")
+    for row in r["Kontrol"].itertuples():
+        if row.Catatan.startswith(("GI di luar", "Bulan observasi")):
+            st.warning(f"{row.Catatan} sebanyak {row.Jumlah}. Periksa cakupan data.")
+    df = r["FSN"]
+    a, b = st.columns(2)
+    plants = a.multiselect("Plant", sorted(df.Plant.unique()))
+    q = b.text_input("Cari kode material atau deskripsi").strip()
+    if plants:
+        df = df[df.Plant.isin(plants)]
+    if q:
+        df = df[df.Material.str.contains(q, case=False, regex=False) |
+                df.Nama.str.contains(q, case=False, regex=False, na=False)]
+    st.caption(f"{angka_id(len(df),0)} pasangan material dan plant dengan {angka_id(df.GIAktual.sum(),0)} transaksi GI aktual.")
+    for col, label in zip(st.columns(4), POLA):
+        n = int(df.Pola.eq(label).sum())
+        col.metric(label, angka_id(n,0))
+        col.progress(n / max(1, len(df)), text=angka_id(100*n/max(1,len(df)),1)+"%")
+    with st.expander("Cara membaca hasil"):
+        st.write("Untuk setiap material, plant, dan nomor reservasi, aplikasi menjumlahkan nilai transaksi. Jika hasilnya nol, semua baris dalam kelompok itu dianggap batal. Jika ada saldo, setiap baris 201 dihitung sebagai pemakaian aktual.")
+        st.write(f"Frekuensi tahunan = GI aktual × 12 / {p.Bulan}. Interval hari = {p.Bulan*30} / GI aktual. Jika tidak ada GI aktual, interval mengikuti nilai pengganti {p.Bulan*30} hari di Excel. Interval bulan = interval hari / {p.HariPerBulan:g}.")
+        st.write(f"Fast memerlukan frekuensi > {p.BatasFast:g} dan interval < {3*p.DasarInterval:g} bulan. Medium berlaku untuk sisanya dengan frekuensi ≥ {p.BatasMedium:g} dan interval ≤ {6*p.DasarInterval:g} bulan. Frekuensi nol masuk Non Moving. Sisanya masuk Slow Moving.")
+        st.write("QtyNet dan NilaiNet membalik tanda jumlah transaksi, termasuk pembatalan. NilaiNet dalam rupiah mencerminkan pemakaian selama periode GI.")
+    pola = st.multiselect("Tampilkan detail kategori", POLA)
+    if pola:
+        df = df[df.Pola.isin(pola)]
+    st.caption(f"Detail untuk {angka_id(len(df),0)} pasangan. Laporan Excel lengkap tersedia di menu Unduh.")
+    if df.empty:
+        st.info("Tidak ada pasangan yang cocok dengan filter.")
+        return
+    view = df[["Material","Plant","Pola","Nama","Site","GIAktual","FrekuensiTahunan","IntervalHari","IntervalBulan","Transaksi","Reversal202","QtyNet","NilaiNet"]]
+    st.dataframe(view, hide_index=True, width="stretch", height=430)
+    st.download_button("Unduh detail terfilter (CSV)", view.to_csv(index=False).encode("utf-8-sig"),
+                       f"FSMN_{p.Akhir:%Y%m%d}.csv", mime="text/csv")
+
+
 def main():
     st.set_page_config(page_title="BIMA | Monitoring persediaan", layout="wide")
     gaya()
@@ -1410,7 +1548,7 @@ def main():
         html(
             '<div class="mast"><strong>BIMA</strong><span>Manajemen persediaan</span><small>'
             + ("Simulasi · " if ss.get("sim") else "")
-            + (periode(ss.cut) if ready else "Laporan bulanan · v3.1")
+            + (periode(ss.cut) if ready else "Laporan bulanan · v3.2")
             + "</small></div>"
         )
     if not ready:
@@ -1427,7 +1565,7 @@ def main():
                 "File Excel", type=["xlsx"], accept_multiple_files=True
             )
             st.caption(
-                "Gunakan satu file input gabungan atau pilih kelima workbook asli sekaligus."
+                "Unggah satu file BIMA gabungan. Menu Pola Pergerakan menggunakan Input_GI, Input_MP dan Input_ParamGI. File BIMA lama tetap bisa dipakai untuk laporan stok."
             )
             kompatibel = st.checkbox(
                 "Mode kompatibilitas Excel",
@@ -1487,6 +1625,7 @@ def main():
     ops = {
         "Ringkasan": ["Mutasi bulanan", "Dashboard", "Mingguan sumber", "Minimum"],
         "Pivot Persediaan": [],
+        "Pola Pergerakan": [],
         "Stok dan mutasi": [
             "Mutasi site",
             "Mutasi area",
@@ -1511,7 +1650,7 @@ def main():
     icons = dict(
         zip(
             ops,
-            "space_dashboard pivot_table_chart swap_vert history track_changes inventory_2 fact_check edit_note download".split(),
+            "space_dashboard pivot_table_chart timeline swap_vert history track_changes inventory_2 fact_check edit_note download".split(),
         )
     )
     with st.sidebar:
@@ -1570,6 +1709,9 @@ def main():
         ),
         ("Nonpenyelenggara", r["Non area"].Jumlah.sum(), "Saldo akhir periode"),
     ]
+    if nav == "Pola Pergerakan":
+        panel_pola(r, cut)
+        return
     if nav == "Pivot Persediaan":
         pivot(r["Inventory"], cut)
         return

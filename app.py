@@ -2265,6 +2265,15 @@ dialog{max-width:min(92vw,495px);width:100%;border:none;border-radius:17px;color
 #fsn .missing{grid-column:1/-1;width:100%;display:block;padding:11px 22px}#fsn .missing b{font-size:15px}
 @media(max-width:1010px){#fsn{grid-template-columns:repeat(4,1fr)}#fsn .intro{grid-column:1/-1}#fsn .intro p{display:inline;margin-left:8px}}
 @media(max-width:680px){#fsn{grid-template-columns:1fr 1fr;gap:5px;padding:9px}#fsn .intro p{display:block;margin:0}#fsn button{padding:6px 8px}#fsn button small{font-size:11px}#fsn b{font-size:16px}#fsn b span{font-size:11px}}
+.siteTop{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;color:#10415b}
+.siteTop button{background:white;border:1px solid #c3dbe6;color:#106975;font-size:12px;padding:6px 10px}
+.siteBoard{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(143px,100%),1fr));padding:0 12px 10px;gap:7px}
+.siteBoard button{white-space:normal;display:grid;grid-template-columns:44px 1fr;align-items:center;position:relative;text-align:left;overflow:hidden;gap:2px 6px;background:#ffffffed;color:#153d52;border:1px solid #cde1eb;padding:8px 6px;font-size:12px;line-height:1.25;overflow-wrap:anywhere}
+.siteBoard button[aria-pressed=true],.siteBoard button:hover{background:#e3faf6;border-color:#00897e;box-shadow:inset 0 0 0 1px #00897e}
+.siteBoard button span:first-child{grid-row:1/3}
+#art .siteBoard svg{min-width:0;width:44px}
+.siteBoard b{font-size:13px;color:#066d69}
+.siteBoard i{height:3px;position:absolute;bottom:0;left:0}
 </style><main>
 <header><div><label id="date"></label><h1></h1></div><div class="tools"><select id="period" aria-label="Bulan laporan"></select><button id="motion">Jeda animasi</button><button id="angle">Tampak depan</button><button id="home">Ke awal</button></div></header>
 <div id="trail"></div><section id="scene"><div id="fsn" hidden></div><div class="grid"><div id="stage"><canvas aria-label="Pilih gambar atau gunakan angka di panel rincian"></canvas><div id="art" hidden></div><p id="hint"></p></div>
@@ -2726,6 +2735,26 @@ function table(cols,list,values,fn){
  let tab=make('table','',root),head=make('tr','',make('thead','',tab));cols.forEach(x=>make('th',x,head));
  let body=make('tbody','',tab);list.slice(k,k+15).forEach(r=>{let tr=make('tr','',body);tr.tabIndex=0;activate(tr,()=>fn(r));values(r).forEach(v=>make('td',v,tr))});
 }
+function siteBoard(v,open){
+ const a=$('art'),sel=state.idx,peak=Math.max(1,...v.rows.map(r=>Math.abs(r.v)));
+ showSvg('');
+ const top=make('div','',a);top.className='siteTop';
+ make('b','Semua site ('+v.rows.length+')',top);
+ button(top,'Perbesar pilihan',()=>go({...state,zoomSite:true,title:v.rows[sel].n}));
+ const grid=make('div','',a);grid.className='siteBoard';
+ v.rows.forEach((r,i)=>{
+  const b=button(grid,'',()=>onPick(i));b.setAttribute('aria-pressed',sel===i);b.title=r.n+' · '+rp(r.v);
+  const pic=make('span','',b),n=r.v?Math.max(1,Math.round(9*Math.abs(r.v)/peak)):0;
+  let boxes='';
+  for(let j=0;j<n;j++)boxes+='<g transform="translate('+(6+19*(j%3))+' '+(40-13*Math.floor(j/3))+')"><path fill="currentColor" d="M0 0h16v12H0z M0 0l4-4h16v12l-4 4V0z"/><path fill="#fff" opacity=".35" d="M0 0l4-4h16l-4 4zM6 0h3v12H6z"/><path fill="#082c47" opacity=".25" d="M16 0l4-4V8l-4 4z"/></g>';
+  pic.innerHTML='<svg aria-hidden="true" viewBox="0 0 72 62"><path fill="#b17842" d="M1 53h62l8-8v6l-8 8H1z"/><path fill="#ebc38c" d="M1 53l8-9h62l-8 9z"/>'+boxes+'</svg>';
+  pic.style.color=colors[i%6];make('span',r.n,b);make('b',short(r.v),b);
+  const line=make('i','',b);line.style.width=100*Math.abs(r.v)/peak+'%';line.style.background=colors[i%6];
+ });
+ $('hint').textContent='Klik site untuk melihat nilainya. Klik lagi untuk membuka rincian.';
+ $('note').textContent='Panjang garis menunjukkan nilai relatif terhadap site terbesar. Palet kosong berarti nilai nol.';
+}
+
 function report(){
  const v=state.v,r=v.rows[state.idx],k=v.kind,explain=i=>{let x=v.rows[i];if(x)modal(x.n,[[v.caption,amount(x)],...x.info])};
  const amount=x=>k==='belt'?fmt(x.v)+' pasangan':k==='check'?fmt(x.v,6):rp(x.v);
@@ -2749,7 +2778,7 @@ function report(){
   }
   if(k==='tank'&&v===tank||k==='pair'){
    const loc=(k==='tank'?data.absorb:data.non).filter(t=>t[0]===x.n).sort((a,b)=>b[2]-a[2]);
-   if(loc.length)return chart({title:x.n+' · '+v.title,kind:'stock',caption:v.caption,note:'Pilih nilai lokasi untuk melihat rinciannya.',rows:loc.map(t=>({n:t[1].replace('BIMA Site ',''),v:t[2],info:[[k==='tank'?'Target':'Saldo awal',rp(t[3])],['Area',x.n]]}))})
+   if(loc.length)return chart({siteList:true,title:x.n+' · '+v.title,kind:'stock',caption:v.caption,note:'Pilih nilai lokasi untuk melihat rinciannya.',rows:loc.map(t=>({n:t[1].replace('BIMA Site ',''),v:t[2],info:[[k==='tank'?'Target':'Saldo awal',rp(t[3])],['Area',x.n]]}))})
   }
   if(k==='balance'&&i===0)return chart(check);
   if(k==='check'){const match=D.find(t=>t[8]===x.code&&t[4]===x.n);if(match)return material(match)}
@@ -2761,6 +2790,16 @@ function report(){
  };
  showCanvas(v,state.idx,i=>{if(i===idx)open(i);else go({...state,idx:i,title:v.rows[i].n,scroll:0,term:''})});
  $('note').textContent=v.note;$('hint').textContent='Klik objek untuk memilih. Klik pilihan aktif untuk melihat detail. Geser untuk memutar.';
+ if(v.siteList){
+  $('period').setAttribute('aria-label','Pilih site');
+  if(!state.zoomSite){
+   onPick=i=>{if(i===state.idx)return open(i);state.idx=i;render()};
+   siteBoard(v,open);
+  }else{
+   button($('cards'),'Lihat semua '+v.rows.length+' site',()=>{state.zoomSite=false;render()});
+   $('note').textContent='Pilih site lain dari daftar di atas atau kembali ke semua site.';
+  }
+ }
  if(r){
   heading(r.n,'',r.code||'');
   tile(k==='belt'?'Buka daftar material dan plant':v.caption,amount(r),()=>open(idx));r.info.forEach(([key,val])=>tile(key,val,()=>{if(areas.some(a=>a.k===key))region(key);else explain(idx)}));

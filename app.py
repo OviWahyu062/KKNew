@@ -427,7 +427,7 @@ def hitung_pola(data, out, cat):
                                               NilaiNet=("NilaiNet","sum")).reindex(POLA, fill_value=0).reset_index()
 
 
-def hitung(data, cut):
+def hitung(data, cut, archive=None, mulai=None):
     import numpy as np
     import pandas as pd
 
@@ -553,6 +553,9 @@ def hitung(data, cut):
         -site.get("Penjualan", pd.Series(0, index=site.index))
         / ((site.Saldo + site.Akhir) / 2).replace(0, np.nan)
     ).fillna(0)
+    site["ITOSemua"]=site.ITO
+    site["AkhirITO"]=site.Saldo+site.reindex(columns=["Pembelian","Penjualan","Retur","Transfer Stock"],fill_value=0).sum(axis=1)
+    site["ITO"]=(-site.get("Penjualan",pd.Series(0,index=site.index))/((site.Saldo+site.AkhirITO)/2).replace(0,np.nan)).fillna(0)
     site = site.reset_index()
     site["Area"] = ambil(
         site, pd.concat([b[["Site", "Area"]], pl[["Site", "Area"]]]), "Site", "Area"
@@ -645,6 +648,9 @@ def hitung(data, cut):
     ).fillna(0)
     rec["BedaQty"] = rec.Sisa - rec.Qty
     rec["BedaRp"] = rec.Jumlah - rec.Nilai
+    full=rec.reset_index()
+    full["Keterangan"]=np.where(full.BedaQty.abs().gt(1e-6)|full.BedaRp.abs().gt(.01),"Selisih",np.where(full.BedaQty.ne(0)|full.BedaRp.ne(0),"Dalam toleransi","Nol"))
+    out["Semua selisih"]=full
     out["Selisih stok"] = rec[
         (rec.BedaQty.abs() > 1e-6) | (rec.BedaRp.abs() > 0.01)
     ].reset_index()
@@ -664,7 +670,7 @@ def hitung(data, cut):
         columns=["Input", "Baris", "Cut off"],
     )
     out["Kontrol"] = pd.DataFrame(cek, columns=["Catatan", "Jumlah"])
-    return out
+    return komplit(dict(data,_mulai=mulai or dt.date(yr,m,26)),out,cut.date(),archive)
 
 
 def lanjutan(D, out, t, s, yr, m, cat):
@@ -2122,9 +2128,9 @@ def ruang_data(r,cut,menu=None,fs=None,inv=None,scope="Semua area"):
         if "FSN" in r:
             f=r["FSN"] if fs is None else fs
             p=r["Parameter GI"].iloc[0]
-            add("Pola Pergerakan","belt","Pola pemakaian material","Pasangan material dan plant",
+            add("Pola Pergerakan","belt","FSN · Pola pergerakan material","Pasangan material dan plant",
                 f"GI {p.Awal:%d/%m/%Y} sampai {p.Akhir:%d/%m/%Y}. Kecepatan konveyor menggambarkan kelas F, M, S, N secara ilustratif.",
-                [row(k,len(g),["GI aktual",count(g.GIAktual.sum())],["Nilai neto GI",money(g.NilaiNet.sum())],["Jumlah plant",count(g.Plant.nunique())],["Porsi pasangan",angka_id(len(g)*100/max(1,len(f)),2)+"%"]) for k in POLA for g in [f[f.Pola==k]] if len(g)])
+                [row(k,len(g),["GI aktual",count(g.GIAktual.sum())],["Nilai neto GI",money(g.NilaiNet.sum())],["Jumlah plant",count(g.Plant.nunique())],["Porsi pasangan",angka_id(len(g)*100/max(1,len(f)),2)+"%"]) for k in POLA for g in [f[f.Pola==k]]])
     if not menu or menu=="Umur":
         d=r["Umur site"]
         add("Umur","age","Umur persediaan","Nilai stok per kelompok umur",
@@ -2137,7 +2143,7 @@ def ruang_data(r,cut,menu=None,fs=None,inv=None,scope="Semua area"):
     if not menu or menu=="Nonpenyelenggara":
         add("Nonpenyelenggara","pair","Stok nonpenyelenggara","Saldo akhir",
             "Dua palet tiap area membandingkan saldo awal dan akhir. Jumlah peti menggambarkan nilai relatif, bukan kuantitas.",
-            [row(x.Area,x.Jumlah,["Saldo awal",money(x.Awal)],["Pembelian",money(x.Pembelian)],["Penyerapan",money(x.Penyerapan)],["Perubahan",money(x.Jumlah-x.Awal)],a=x.Awal) for x in r["Non area"].itertuples()])
+            [row(x.Area,x.Jumlah,["Saldo awal",money(x.Awal)],["Pembelian Excel",money(x.PembelianExcel)],["Penyerapan Excel",money(x.PenyerapanExcel)],["Pembelian lengkap",money(x.Pembelian)],["Penyerapan lengkap",money(x.Penyerapan)],["Perubahan",money(x.Jumlah-x.Awal)],a=x.Awal) for x in r["Non area"].itertuples()])
     if not menu or menu=="Pemeriksaan":
         d=r["Selisih stok"]
         add("Pemeriksaan","check","Pemeriksaan selisih stok","Selisih kuantitas",
@@ -2188,12 +2194,35 @@ def ruang_data(r,cut,menu=None,fs=None,inv=None,scope="Semua area"):
     for c in ["Area","Gudang","Kategori","Material","Nama","Unit","Plant","Subkategori"]:
         d[c]=d[c].fillna("").astype(str).str.strip().replace("", "Belum dipetakan")
     flows=r["Transaksi"].groupby(["Bulan","Area","Site"],as_index=False,dropna=False)[["Masuk","Keluar"]].sum().fillna("")
-    payload=dict(date=cut.strftime("%d.%m.%Y"),pages=pages,
+    periode_gi=""
+    if "FSN" in r:
+        param=r["Parameter GI"].iloc[0]
+        periode_gi=f"{param.Awal:%d/%m/%Y} sampai {param.Akhir:%d/%m/%Y} · {int(param.Bulan)} bulan"
+    def series(n,fields):
+        cols=fields.split()
+        df=r.get(n,pd.DataFrame(columns=cols)).reindex(columns=cols)
+        return dict(c=cols,d=json.loads(df.to_json(orient="values",double_precision=15,force_ascii=False)))
+    panels={
+        "weekly":series("Tren mingguan","Gudang Tahun Bulan Minggu Pekan Saldo PerubahanRp"),
+        "minimum":series("Kontrol minimum","Site Bulan Ambang Saldo KekuranganRp Keterangan Gudang Dasar"),
+        "turn":series("Perputaran site","Area Site Saldo AkhirITO Rerata Pengeluaran ITO ITOSemua Catatan"),
+        "diff":series("Non site","Area Site Pembelian PembelianExcel Penyerapan PenyerapanExcel Selisih Jumlah"),
+        "audit":series("Validasi","Sumber Referensi Indikator Acuan Web Beda Hasil"),
+        "qc":series("Semua selisih","Material Plant Jenis Qty Sisa BedaQty Nilai BedaRp Keterangan Baris KolomK"),
+        "plan":series("Monitor rencana","Site Material Unit Sisa Rencana30 JatuhTempo Pakai SelisihQty Keterangan CapaianPct Mulai Sampai"),
+        "buy":series("Pengadaan","Pengadaan Dasar Jumlah"),
+        "movement":series("Mutasi site","Area Site Masuk Keluar Pembelian Penjualan Retur Transfer_Stock Lainnya Akhir"),
+    }
+    panels["movement"]=dict(c=["Area","Site","Masuk","Keluar","Pembelian","Penjualan","Retur","Transfer","Lainnya","Akhir"],d=json.loads(r["Mutasi site"].reindex(columns=["Area","Site","Masuk","Keluar","Pembelian","Penjualan","Retur","Transfer Stock","Lainnya","Akhir"],fill_value=0).to_json(orient="values",force_ascii=False)))
+    for key,level,keys in [("ser","area","Area"),("sites","site","Area Site")]:
+        panels[key]=series("Tren serap "+level,keys+" Bulan Saldo RealisasiBulan Realisasi Target SaldoAkhir CapaianPct Skor Mutasi")
+        panels["non" if key=="ser" else "ns"]=series("Histori non "+level,keys+" Bulan Awal PembelianExcel PenyerapanExcel Jumlah")
+    payload=dict(date=cut.strftime("%d.%m.%Y"),pages=pages,plus=panels,periodeGI=periode_gi,
         inv=vals(d,"Area Gudang Kategori Nilai Material Nama Qty Unit Plant Subkategori"),
         mov=vals(flows,"Bulan Area Site Masuk Keluar"),
         absorb=vals(r["Kinerja site"],"Area Site Realisasi Target"),
         non=vals(r["Non site"],"Area Site Jumlah Awal"),
-        gi=vals(r["FSN"],"Material Plant Pola GIAktual Nama") if "FSN" in r else [])
+        gi=vals(r["FSN"],"Material Plant Pola GIAktual Nama FrekuensiTahunan IntervalBulan") if "FSN" in r else [])
     template=r"""<!doctype html><html lang="id"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BIMA | Ruang persediaan</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eef4f8;color:#0d334c;font:14px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -2225,9 +2254,20 @@ aside{padding:15px;max-height:454px;scrollbar-width:thin}#head{margin:4px 0 10px
 dialog{max-width:min(92vw,495px);width:100%;border:none;border-radius:17px;color:#15394f;padding:24px;box-shadow:0 15px 90px #1235}dialog::backdrop{background:#092f496b;backdrop-filter:blur(4px)}dialog div{padding:9px 0;border-bottom:1px solid #d6e6ed;display:flex;justify-content:space-between;gap:20px;overflow-wrap:anywhere}dialog button{margin-top:16px}dialog b{text-align:right}#art.paused *{animation-play-state:paused!important}
 #art .fork{animation:drive 11s ease-in-out infinite alternate}#art .lift{animation:lift 5s ease-in-out infinite alternate}@keyframes drive{to{transform:translateX(610px)}}@keyframes lift{to{transform:translateY(-23px)}}.pulse{animation:glow 2s infinite alternate}@keyframes glow{to{opacity:.08}}
 @media(max-width:760px){header{padding:12px}header .tools{gap:4px;width:100%}header button,#period{font-size:11px;padding:7px 8px}#period{max-width:110px}.grid{display:block}canvas{height:clamp(225px,54vw,350px)}#stage{min-height:0}aside{max-height:350px;padding:10px}#links{grid-template-columns:1fr 1fr;padding:8px;gap:5px}#links b{font-size:14px}#cards{grid-template-columns:repeat(2,minmax(0,1fr))}#cards b{font-size:13px}#head strong{font-size:16px}#art svg{min-width:0}#trail{padding:6px}h1{font-size:18px}}
+#fsn{background:#f5fafc;border-bottom:1px solid #cfe2ec;padding:13px 16px;display:grid;align-items:center;grid-template-columns:1.35fr repeat(4,1fr);gap:10px}
+#fsn button{display:grid;text-align:left;gap:4px;padding:9px 12px;border:1px solid #d8e5ed;position:relative;color:#163b51;transition:background .2s}
+#fsn button:hover,#fsn button:focus-visible,#fsn button.active{background:#e5f5f6;border-color:var(--c,#0e827e)}
+#fsn button:after{content:"›";position:absolute;right:9px;top:9px;color:#09776e;font-size:17px}
+#fsn button small{font-size:12px;font-weight:650;padding-right:10px;color:#36566a}
+#fsn b{font-size:19px;line-height:1.2}#fsn b span{font-size:12px;color:#557581;font-weight:550;margin-left:7px}
+#fsn i{display:block;background:#e5edf3;border-radius:4px;height:5px;overflow:hidden}#fsn i em{display:block;background:var(--c);height:5px}
+#fsn .lead{font-size:15px;font-weight:750;color:#075d68}#fsn p{font-size:11px;line-height:1.5;margin-top:3px}
+#fsn .missing{grid-column:1/-1;width:100%;display:block;padding:11px 22px}#fsn .missing b{font-size:15px}
+@media(max-width:1010px){#fsn{grid-template-columns:repeat(4,1fr)}#fsn .intro{grid-column:1/-1}#fsn .intro p{display:inline;margin-left:8px}}
+@media(max-width:680px){#fsn{grid-template-columns:1fr 1fr;gap:5px;padding:9px}#fsn .intro p{display:block;margin:0}#fsn button{padding:6px 8px}#fsn button small{font-size:11px}#fsn b{font-size:16px}#fsn b span{font-size:11px}}
 </style><main>
 <header><div><label id="date"></label><h1></h1></div><div class="tools"><select id="period" aria-label="Bulan laporan"></select><button id="motion">Jeda animasi</button><button id="angle">Tampak depan</button><button id="home">Ke awal</button></div></header>
-<div id="trail"></div><section id="scene"><div class="grid"><div id="stage"><canvas aria-label="Pilih gambar atau gunakan angka di panel rincian"></canvas><div id="art" hidden></div><p id="hint"></p></div>
+<div id="trail"></div><section id="scene"><div id="fsn" hidden></div><div class="grid"><div id="stage"><canvas aria-label="Pilih gambar atau gunakan angka di panel rincian"></canvas><div id="art" hidden></div><p id="hint"></p></div>
 <aside><div id="head"></div><input type="search" id="filter" aria-label="Cari rincian"><div id="cards"></div></aside></div>
 <div id="links"></div><div id="sheet" hidden></div><footer><p id="note"></p><small>M = miliar · jt = juta</small></footer></section></main>
 <dialog id="modal"></dialog><script>
@@ -2331,11 +2371,11 @@ function draw(){
    el(236,'#87a8bc');el(239,white);el(241,'#c3dfe8');
    value=r.a==null?'Tanpa target':fmt(r.a*100)+'%'
   }else if(kind==='belt'){
-   const rate={F:1.15,M:.58,S:.21,N:0}[r.n[0]]||0;
+   const rate=r.v?({F:1.15,M:.58,S:.21,N:0}[r.n[0]]||0):0;
    for(let z of [-137,91])for(let a of [-1,1])box(x+a*W*.31,z,8,14,14,61,ink);
    box(x,-22,63,W*.83,276,21,ink);
    for(let z=-151;z<=111;z+=19)box(x,z,85,W*.81,9,5,grey);
-   for(let j=0;j<3;j++)crate(x,-114+j*85+(t*rate*85)%85,91,52,c);
+   if(r.v)for(let j=0;j<3;j++)crate(x,-114+j*85+(t*rate*85)%85,91,52,c);
    box(x,118,61,W*.83,8,27,c);letter(x,123,67,r.n[0],21,white);
    title=r.n[0]+' · '+r.n.split('(')[1]?.split(' ')[0];value=fmt(r.v)+' pasang'
   }else if(kind==='pair'){
@@ -2451,7 +2491,7 @@ function warehouse(){
  return svg(s+'<g class="fork">'+g(51,410,f)+'</g>',515)
 }
 
-return {mapView,warehouse}})();const {mapView,warehouse}=artFn;
+return {mapView,warehouse,svg,txt,g,box,rect}})();const {mapView,warehouse,txt,g,box,rect}=artFn;
 const PAGES=data.pages,flow=PAGES.Ringkasan,stock=PAGES['Stok dan mutasi'],ev=PAGES['Evaluasi Stok'],age=PAGES.Umur,tank=PAGES.Penyerapan,belt=PAGES['Pola Pergerakan'],pair=PAGES.Nonpenyelenggara,check=PAGES.Pemeriksaan;
 let month=flow.rows.length-1,historyStack=[],state,area='',cats=[],cat='',sub='',wh='',onPick=()=>{},counter=0,items=[],filterFn,searchPage=0;
 let origin='50% 50%';
@@ -2479,6 +2519,28 @@ function showSvg(text){cv.hidden=true;$('angle').hidden=true;$('art').hidden=fal
 function filter(placeholder,fn){$('filter').hidden=false;$('filter').placeholder=placeholder;filterFn=fn;fn($('filter').value.toLowerCase())}
 $('filter').oninput=()=>{searchPage=0;filterFn($('filter').value.toLowerCase())};
 function drawList(list,callback){$('cards').replaceChildren();list.forEach(callback);if(!list.length)make('p','Tidak ada data yang cocok.',$('cards'))}
+function fsn(){
+ const holder=$('fsn');holder.replaceChildren();
+ const active=state.v===belt&&!!belt;
+ holder.hidden=state.mode!=='start'&&!active;
+ if(holder.hidden)return;
+ if(!belt){
+   const b=button(holder,'',()=>modal('Aktifkan FSN',[['Input_GI','Riwayat pemakaian dan pembatalan'],['Input_MP','Pasangan material dan plant'],['Input_ParamGI','Periode dan batas klasifikasi'],['Cara memuat','Buka Alat data dan unduhan, pilih Ganti data, lalu unggah file gabungan.']]));
+   b.className='missing';make('b','FSN · Data pemakaian belum tersedia',b);make('p','Lengkapi Input_GI, Input_MP dan Input_ParamGI. Klik untuk melihat panduan.',b);return
+ }
+ const total=belt.rows.reduce((s,r)=>s+r.v,0),intro=make('div','',holder);intro.className='intro';
+ make('span','FSN · '+fmt(total)+' pasangan',intro).className='lead';
+ make('p',data.periodeGI,intro);
+ make('p',active?'Klik kartu aktif untuk membuka daftar material.':'Pilih kelas untuk melihat konveyor 3D.',intro);
+ belt.rows.forEach((r,i)=>{
+   const pc=100*r.v/Math.max(1,total);
+   const b=button(holder,'',()=>{if(active)onPick(i);else chart(belt,'FSN',i)});
+   b.style.setProperty('--c',colors[i]);b.classList.toggle('active',active&&i===idx);
+   make('small',r.n[0]+' · '+r.n.slice(3,-1),b);
+   const val=make('b',fmt(r.v),b);make('span',fmt(pc)+'%',val);make('em','',make('i','',b)).style.width=pc+'%';
+   b.title=r.n+' · '+fmt(r.v)+' pasangan material dan plant';
+ })
+}
 function openFlow(dir){
  const r=flow.rows[month],entry=dir==='Masuk'?3:4;
  let g=data.mov.filter(x=>x[0]===month+1&&x[entry]>0).map(x=>[x[1]||'Belum dipetakan',x[2]||'Tanpa lokasi',x[entry]]);
@@ -2489,6 +2551,113 @@ function openFlow(dir){
  }
  drill(g,0,dir+' · '+r.n)
 }
+const more=data.plus,monthNames=['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+const titles={ser:'Tren penyerapan per area',sites:'Penyerapan per site',weekly:'Tren mingguan',minimum:'Minimum stock',turn:'Perputaran persediaan',non:'Riwayat nonpenyelenggara',ns:'Riwayat non per site',diff:'Cakupan pembelian',plan:'Rencana dan pemakaian',qc:'Pemeriksaan seluruh stok',audit:'Validasi lima Excel',buy:'Dasar pengadaan',movement:'Komponen mutasi'};
+function extra(key,choice){go({mode:'extra',key,choice,title:titles[key]})}
+function launch(k,v){link(titles[k],v,()=>extra(k))}
+function shortcuts(){
+ launch('ser',flow.rows.length+' bulan');
+ launch('weekly',new Set(more.weekly.d.map(x=>x[0])).size+' gudang');
+ const mi=more.minimum.d.filter(t=>t[1]===flow.rows.length),n=mi.filter(t=>t[2]!=null).length;
+ launch('minimum',n?mi.filter(x=>x[4]>0).length+' di bawah batas':'Ambang belum diisi');
+ launch('turn',more.turn.d.length+' lokasi');
+ launch('non',more.non.d.length?new Set(more.non.d.map(x=>x[1])).size+' bulan':'Perlu arsip ZIP');
+ launch('diff',short(more.diff.d.reduce((a,b)=>a+b[6],0)));
+ launch('plan',more.plan.d.filter(x=>x[4]!=null).length+' terisi');
+ launch('qc',fmt(more.qc.d.length)+' kunci');
+ launch('audit',more.audit.d.filter(x=>x[6]==='Selisih').length+' perbedaan');
+ launch('buy',more.buy.d.length+' kelompok');launch('movement',more.movement.d.length+' lokasi')
+}
+function morePage(){
+ const key=state.key,{d,c}=more[key], by=(f)=>[...new Set(d.map(f))].filter(x=>x!=null),nfmt=x=>x==null?'Belum ada':x!==0&&Math.abs(x)<.000001?x.toExponential(3):fmt(x,6);
+ const num=(val,name)=>val==null?'Belum ada':typeof val!=='number'?String(val):name==='Bulan'?monthNames[val-1]:name==='Tahun'?String(val):/Pct/.test(name)?fmt(val)+'%':/Pekan|Minggu|Qty|JatuhTempo|Sisa|Rencana30|Pakai|Baris|ITO|Skor|KolomK/.test(name)?nfmt(val):key==='audit'?nfmt(val):rp(val);
+ const display=t=>c.map((name,i)=>num(t[i],name));
+ function detail(t){modal(titles[key],c.map((h,i)=>[h,num(t[i],h)]))}
+ const select=(opts,def)=>{
+   if(!opts.length)return '';
+   const p=$('period');p.hidden=false;p.replaceChildren();for(let o of opts)p.add(new Option(o,o));
+   p.value=opts.includes(state.choice)?state.choice:def||opts[0];state.choice=p.value;
+   p.onchange=()=>{state.choice=p.value;state.term='';state.page=0;state.scroll=0;render()};return p.value
+ };
+ let rows=d,notes='',x=0,y=1,y2=null,names=[],mode='money',desc='',label=t=>String(t[x]),status=-1,invert=false;
+ const option=(i,all='Semua')=>{let a=select([all,...by(t=>t[i]).sort()]);if(a!==all)rows=d.filter(t=>t[i]===a)};
+ if(key==='weekly'){
+  let id=t=>t[0]+' · '+t[1],opts=by(id).sort(),v=select(opts,opts.find(o=>o==='TTL · '+data.date.slice(-4)));
+  rows=d.filter(t=>id(t)===v);let ms=['Semua periode',...new Set(rows.map(t=>monthNames[t[2]-1]))];
+  const select2=make('select','',$('head'));select2.setAttribute('aria-label','Periode mingguan');ms.forEach(a=>select2.add(new Option(a,a)));select2.value=ms.includes(state.ym)?state.ym:ms[0];select2.onchange=()=>{state.ym=select2.value;state.page=0;render()};
+  if(select2.value!==ms[0])rows=rows.filter(t=>monthNames[t[2]-1]===select2.value);
+  label=t=>'W'+t[4];y=5;notes='Data new memakai empat minggu per bulan. Tanda kosong berarti angka belum tersedia. Perubahan dihitung hanya bila dua minggu berurutan terisi.';
+ }else if(key==='minimum'){
+  option(0);label=t=>monthNames[t[1]-1]+' '+t[0];y=3;y2=2;notes='Ambang dalam rupiah dibandingkan dengan saldo minggu IV atau MB5B saat cut off. Kekurangan adalah indikasi untuk ditinjau, bukan kuantitas pesanan. Berlian memakai BJTI dan Teluk Lamong memakai TTL.';
+ }else if(key==='ser'||key==='sites'||key==='non'||key==='ns'){
+  const site=key==='sites'||key==='ns',ser=key==='ser'||key==='sites';
+  const ix=site?1:0,v=select(by(t=>t[ix]).sort());rows=d.filter(t=>t[ix]===v);
+  let b=site?2:1;label=t=>monthNames[t[b]-1];y=b+(ser?3:4);y2=b+(ser?4:1);
+  notes=ser?'Realisasi kumulatif memakai tanda positif untuk pengurangan saldo. Mutasi mengikuti tanda Excel. Angka bulan berjalan dihitung dari stok tersisa.':'Saldo awal dan akhir mengikuti PENYERAPAN BULANAN. Pembelian dan penyerapan pada tabel memakai cakupan Excel. Buka Cakupan pembelian untuk membandingkan seluruh transaksi.';
+  if(!d.length)notes='Unggah paket ZIP untuk menyertakan riwayat asli PENYERAPAN BULANAN.';
+ }else if(key==='turn'){
+  option(0);rows=rows.slice().sort((a,b)=>b[6]-a[6]);x=1;y=6;mode='ratio';notes='ITO Excel = pengeluaran neto dibagi rata-rata saldo awal dan akhir dari pembelian, penjualan, retur dan transfer. ITOSemua juga memasukkan gerakan lain. Rerata nol tidak dapat dinilai.';
+ }else if(key==='diff'){
+  let o=select(['Lokasi berbeda','Semua lokasi',...by(t=>t[0]).sort()]);
+  rows=d.filter(t=>o==='Semua lokasi'||(o==='Lokasi berbeda'?Math.abs(t[6])>.01:t[0]===o));
+  x=1;y=2;y2=3;notes='Pembelian lengkap mencakup semua transaksi yang teridentifikasi. PembelianExcel mengikuti cakupan lembar kerja. Perbedaan pembelian diimbangi penyerapan dengan tanda berlawanan.';
+ }else if(key==='movement'||key==='buy'){
+  option(0);x=1;y=2;if(key==='movement')y2=3;notes=key==='movement'?'Nilai transaksi menggunakan tanda asli. Nilai negatif digambar di bawah garis nol.':'Klasifikasi sumber pengadaan berdasarkan ME5A dan ZMM078. Periksa tabel Kontrol untuk sumber yang tidak ditemukan.';
+ }else{
+  status=key==='qc'?8:key==='plan'?8:6;
+  option(status);mode='count';
+  notes=key==='qc'?'Seluruh kombinasi material, plant, dan jenis. Toleransi kuantitas 0,000001 dan rupiah 0,01. Kolom K menampilkan nilai tersimpan di INV, termasuk residu desimal.':key==='plan'?'H1 sampai H30 mengikuti tanggal awal rencana. Pemakaian neto per site dan material dari gerak 201/202 dan 281/282, termasuk pembatalan. Ini indikator pemakaian, bukan bukti lot tertentu.':'Nilai tersimpan di Excel dibandingkan dengan hasil web. Toleransi Rp0,01 dan 0,000001 untuk ITO. Perbedaan cakupan dipisahkan dari angka versi Excel.';
+  if(key==='audit'&&d.length<=2)notes='Hanya pemeriksaan internal. Untuk membandingkan lima Excel, unggah paket November dengan tanggal 30 November 2026.';
+ }
+ $('hint').textContent='Pilih objek atau baris tabel untuk memeriksa rinciannya.';$('note').textContent=notes;
+ heading(titles[key],fmt(rows.length)+' baris',status>=0?'Pilih status untuk menyaring daftar.':'Grafik dan tabel mengikuti pilihan di atas.');
+ if(key==='ser')launch('sites','Pilih site');
+ if(key==='sites')launch('ser','Pilih area');
+ if(key==='non'){launch('ns','Pilih site');launch('diff','Lihat cakupan')}
+ if(key==='weekly')launch('minimum','Periksa batas');
+ if(key==='turn')launch('movement','Rincian gerakan');
+ if(key==='audit')launch('qc','Termasuk nilai nol');
+ if(key==='diff')launch('non','Saldo bulanan');
+ const concise=v=>v==null?'Kosong':mode==='money'?short(v):mode==='ratio'?fmt(v,3)+'×':fmt(v);
+ const live=term=>{
+   let a=term?rows.filter(t=>t.join(' ').toLowerCase().includes(term)):rows;
+   $('cards').replaceChildren();
+   const groups=new Map;
+   if(status>=0)for(const t of a)groups.set(t[status],1+(groups.get(t[status])||0));
+   const list=status>=0?[...groups]:a;
+   const offset=status>=0?0:Math.min(searchPage*15,Math.max(0,list.length-1)),batch=list.slice(offset,offset+15);
+   const pairs=batch.map(t=>status>=0?{n:t[0],v:t[1]}:{n:label(t).replace('BIMA Site ',''),v:t[y],v2:y2==null?null:t[y2]});
+   const open=j=>{if(status<0)detail(batch[j]);else{state.choice=batch[j][0];state.page=0;state.term='';render()}};
+   let vals=pairs.flatMap(p=>[p.v,p.v2]).filter(x=>x!=null);
+   const high=Math.max(0,...vals),low=Math.min(0,...vals),sy=260/(high-low||1),zero=92+high*sy,L=865/Math.max(1,pairs.length),bw=Math.min(81,L*(y2===null?.54:.31));
+   let scene=txt(500,40,status>=0?'Jumlah baris per status':c[y]+(y2===null?'':'  /  '+c[y2]),24);
+   scene+='<path stroke="#8dabb8" stroke-width="2" d="M42 '+zero+' H954"/>';
+   if(!pairs.length)scene+=txt(500,228,'Tidak ada data yang sesuai',24);
+   function stack(u,v,color){
+     if(v==null)return txt(u,zero-12,'·',26,'#6c8797');
+     let H=Math.abs(v)*sy,f=v>=0?zero-H:zero;
+     return g(u-bw/2,f,box(0,0,bw,Math.max(1,H),color,H===0?0:Math.min(10,bw*.3)));
+   }
+   pairs.forEach((p,j)=>{
+    let X=63+(j+.5)*L;
+    let obj=rect(X-L/2,74,L,365,'transparent')+stack(X-(y2===null?0:bw*.6),p.v,'#118d87');
+    if(y2!==null)obj+=stack(X+bw*.6,p.v2,'#4774bf');
+    let name=p.n.length>Math.min(21,L/9)?p.n.slice(0,Math.max(3,Math.floor(L/9)-1))+'…':p.n;
+    obj+=txt(X,389,name,Math.min(20,Math.max(14,L/5)));
+    if(batch.length<=8)obj+=txt(X,417,concise(p.v),16,'#075d68');
+    scene+='<g class="click" tabindex="0" role="button" data-j="'+j+'"><title>'+esc(p.n+' · '+concise(p.v))+'</title>'+obj+'</g>';
+    tile(p.n,concise(p.v)+(y2!==null?' / '+concise(p.v2):''),()=>open(j))
+   });
+   scene+=txt(500,467,status>=0?'Klik status untuk menyaring tabel':(y2===null?'Hijau = '+c[y]:'Hijau = '+c[y]+'     •     Biru = '+c[y2])+'     ·     titik = data kosong',17,'#426578');
+   showSvg(artFn.svg(scene,492));
+   $('art').querySelectorAll('[data-j]').forEach(el=>activate(el,()=>open(+el.dataset.j)));
+   table(c,a,display,detail);
+   const controls=$('sheet').querySelectorAll('button');
+   controls.forEach((b,i)=>b.onclick=()=>{searchPage+=i?1:-1;live(term);$('sheet').scrollTop=0});
+ };
+ filter('Cari di seluruh baris',live)
+}
+
 function start(){
  let r=flow.rows[month],latest=month===flow.rows.length-1;
  const closing=()=>latest?map():modal(r.n,[...r.info,['Saldo akhir',rp(r.v)],['Peta stok','Tersedia untuk tanggal laporan']]);
@@ -2504,17 +2673,17 @@ function start(){
  if(!latest)link('Ke posisi laporan',data.date,home);
  link('Stok di atas 1 tahun',short(age.rows.find(x=>x.n==='>1 tahun')?.v||0),()=>chart(age,age.title,Math.max(0,age.rows.findIndex(x=>x.n==='>1 tahun'))));
  if(ev)link('Prioritas evaluasi',short(ev.rows.reduce((s,r)=>s+r.v,0)),()=>chart(ev));
- if(belt)link('Pemakaian GI',fmt(belt.rows.reduce((s,r)=>s+r.v,0))+' pasangan',()=>chart(belt));
+
  link('Penyerapan kumulatif',short(tank.rows.reduce((s,r)=>s+r.v,0)),()=>chart(tank));
  link('Nonpenyelenggara',short(pair.rows.reduce((s,r)=>s+r.v,0)),()=>chart(pair));
- link('Selisih terhadap MB5B',rp(check.more[0].rows[0].v),()=>chart(check.more[0]));
+ link('Selisih terhadap MB5B',rp(check.more[0].rows[0].v),()=>chart(check.more[0]));shortcuts();
 }
 function geography(){
  area=state.area||'';let a=areas.find(x=>x.k===area);showSvg(mapView());
  heading(a?area:'Stok menurut MB5B',rp(a?a.s:sum(D)),a?'Pilih gudang atau cari kode plant.':'Pilih area pada peta atau daftar.');
  q('#art').querySelectorAll('[data-pick]').forEach(el=>activate(el,()=>region(areas[+el.dataset.pick].k)));
  if(!a){
-  areas.forEach(x=>tile(x.k+' · '+distinct(x.d,1)+' gudang',rp(x.s),()=>region(x.k)));
+  launch('weekly','Riwayat gudang');launch('minimum','Pemeriksaan batas');areas.forEach(x=>tile(x.k+' · '+distinct(x.d,1)+' gudang',rp(x.s),()=>region(x.k)));
   link('Saldo per lokasi',fmt(stock.rows.length)+' lokasi',()=>chart(stock));
   if(stock.more)link('Komposisi material',stock.more[0].rows.length+' kategori',()=>chart(stock.more[0]));
   link('Saldo mutasi dibanding MB5B',rp(check.more[0].rows[0].v),()=>chart(check.more[0]));
@@ -2532,7 +2701,7 @@ function geography(){
 function activate(el,fn){el.onclick=e=>{e.stopPropagation();fn()};el.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.stopPropagation();e.preventDefault();fn()}}}
 function material(r){
  const f=data.gi.find(x=>x[0]===r[4]&&x[1]===r[8]);
- modal(r[4],[['Nama',r[5]],['Gudang',r[1]],['Plant',r[8]],['Kategori',r[2]],['Subkategori',r[9]],['Kuantitas',fmt(r[6],6)+' '+r[7]],['Nilai',rp(r[3])],...(f?[['Pola',f[2]],['GI aktual',fmt(f[3])]]:[])])
+ modal(r[4],[['Nama',r[5]],['Gudang',r[1]],['Plant',r[8]],['Kategori',r[2]],['Subkategori',r[9]],['Kuantitas',fmt(r[6],6)+' '+r[7]],['Nilai',rp(r[3])],...(f?[['Pola',f[2]],['GI aktual',fmt(f[3])],['Frekuensi per tahun',fmt(f[5])],['Interval (bulan)',f[3]?fmt(f[6]):'Tidak ada pemakaian']]:[])])
 }
 function inventory(){
  ({area,wh,cat,sub}=state);let d=D.filter(x=>x[0]===area&&x[1]===wh);cats=groups(d,2);items=d.filter(r=>(!cat||r[2]===cat)&&(!sub||r[9]===sub));
@@ -2564,6 +2733,7 @@ function report(){
   let x=v.rows[i];if(!x)return;
   if(state.action)return state.action(i);
   if(k==='belt'){
+    if(!x.v)return explain(i);
     let d=data.gi.filter(f=>f[2]===x.n),m=new Map;
     for(let f of d)m.set(f[1],(m.get(f[1])||0)+1);
     let plants=[...m].sort((a,b)=>b[1]-a[1]);go({mode:'gi',title:x.n,plants,d});return
@@ -2593,12 +2763,15 @@ function report(){
  $('note').textContent=v.note;$('hint').textContent='Klik objek untuk memilih. Klik pilihan aktif untuk melihat detail. Geser untuk memutar.';
  if(r){
   heading(r.n,'',r.code||'');
-  tile(v.caption,amount(r),()=>open(idx));r.info.forEach(([key,val])=>tile(key,val,()=>{if(areas.some(a=>a.k===key))region(key);else explain(idx)}));
+  tile(k==='belt'?'Buka daftar material dan plant':v.caption,amount(r),()=>open(idx));r.info.forEach(([key,val])=>tile(key,val,()=>{if(areas.some(a=>a.k===key))region(key);else explain(idx)}));
   if(v.rows.length>1){
    let s=$('period');s.hidden=false;s.replaceChildren();v.rows.forEach((x,i)=>s.add(new Option(x.n+(x.code?' · '+x.code:''),i,false,i===idx)));
    s.onchange=()=>onPick(+s.value)
   }
  }else heading('Tidak ada data','','Tidak ada baris pada pilihan ini.');
+ if(k==='check'||k==='balance')launch('qc','Termasuk baris nol');
+ if(k==='pair'){launch('plan','Rencana 30 hari');launch('non','Buka histori');launch('diff','Lihat cakupan')}
+ if(k==='tank')launch('ser','Realisasi bulanan');
  if(k==='balance')link('Selisih per material',check.rows.length+' baris',()=>chart(check));
  if(k==='check')link('Selisih nilai total',rp(check.more[0].rows[0].v),()=>chart(check.more[0]));
  if(k==='belt'&&ev)link('Prioritas evaluasi',short(ev.rows.reduce((a,b)=>a+b.v,0)),()=>chart(ev));
@@ -2607,10 +2780,10 @@ function report(){
 }
 function giDetail(){
  const {plants,d}=state;let v={kind:'stock',rows:plants.map(([n,v])=>({n,v,info:[]}))};
- function focus(i){$('filter').value=plants[i][0];$('filter').oninput()}
- showCanvas(v,0,focus);heading(state.title,fmt(d.length)+' pasangan','Klik plant untuk menyaring tabel di bawah.');
- filter('Cari plant atau material',term=>{let a=d.filter(t=>(t[1]+' '+t[0]+' '+t[4]).toLowerCase().includes(term));drawList(plants.filter(([p])=>p.toLowerCase().includes(term)),([p,n])=>tile(p,fmt(n)+' pasangan',()=>focus(plants.findIndex(x=>x[0]===p))));
- table(['Material','Nama','Plant','GI aktual'],a,t=>[t[0],t[4],t[1],fmt(t[3])],t=>{let m=D.find(x=>x[4]===t[0]&&x[8]===t[1]);if(m)material(m);else modal(t[0],[['Plant',t[1]],['Nama',t[4]],['GI aktual',fmt(t[3])]])})});
+ function focus(i){idx=i;draw();$('filter').value=plants[i][0];$('filter').oninput()}
+ showCanvas(v,0,focus);heading(state.title,fmt(d.length)+' pasangan','Klik plant untuk menyaring tabel di bawah. '+data.periodeGI+'');
+ filter('Cari plant atau material',term=>{let a=d.filter(t=>(t[1]+' '+t[0]+' '+t[4]).toLowerCase().includes(term));let found=new Map;for(let t of a)found.set(t[1],(found.get(t[1])||0)+1);drawList(plants.filter(([p])=>found.has(p)).map(([p])=>[p,found.get(p)]),([p,n])=>tile(p,fmt(n)+' pasangan',()=>focus(plants.findIndex(x=>x[0]===p))));
+ table(['Material','Nama','Plant','GI aktual','Frekuensi/tahun','Interval (bulan)'],a,t=>[t[0],t[4],t[1],fmt(t[3]),fmt(t[5]),t[3]?fmt(t[6]):'Tidak ada GI'],t=>{let m=D.find(x=>x[4]===t[0]&&x[8]===t[1]);if(m)material(m);else modal(t[0],[['Plant',t[1]],['Nama',t[4]],['GI aktual',fmt(t[3])]])})});
  $('hint').textContent='Jumlah pasangan material dan plant';$('note').textContent=belt.note
 }
 function render(reverse=false){
@@ -2624,8 +2797,8 @@ function render(reverse=false){
  q('h1').textContent=s.mode==='start'?'Persediaan dan arus barang':s.mode==='chart'?s.v.title:s.title;
  if(s.mode==='start'){
   $('period').replaceChildren();flow.rows.forEach((x,i)=>$('period').add(new Option(x.n,i)));$('period').onchange=()=>go({...root(),month:+$('period').value});start()
- }else if(s.mode==='map'||s.mode==='region')geography();else if(s.mode==='store')inventory();else if(s.mode==='gi')giDetail();else report();
- window.scrollTo(0,reverse?s.windowY||0:0);q('aside').scrollTop=s.scroll||0;$('sheet').scrollTop=s.offset||0;
+ }else if(s.mode==='map'||s.mode==='region')geography();else if(s.mode==='store')inventory();else if(s.mode==='gi')giDetail();else if(s.mode==='extra')morePage();else report();
+ fsn();window.scrollTo(0,reverse?s.windowY||0:0);q('aside').scrollTop=s.scroll||0;$('sheet').scrollTop=s.offset||0;
  $('art').classList.toggle('paused',!run);$('home').disabled=false;controls();
  if(!reduced){$('scene').style.transformOrigin=origin;$('scene').animate([{opacity:.35,transform:'scale('+(reverse?1.04:.935)+') translateY(5px)'},{opacity:1,transform:'none'}],{duration:390,easing:'cubic-bezier(.16,1,.3,1)'})}
 }
@@ -2641,6 +2814,233 @@ home();new ResizeObserver(resize).observe(cv)
 """
     return template.replace("__STATE__",json.dumps(payload,ensure_ascii=False,default=str,allow_nan=False,separators=(",",":")).replace("<",r"\u003c"))
 
+def baca_paket(files,info,compatible=False):
+    import json,zipfile
+    sources=[];archive={}
+    for f in files:
+        if not f.name.lower().endswith(".zip"):
+            sources.append(f)
+            continue
+        with zipfile.ZipFile(f) as z:
+            if "arsip.json" not in z.namelist() or z.getinfo("arsip.json").file_size>50_000_000:
+                raise ValueError("Gunakan ZIP input BIMA atau file Excel biasa.")
+            archive=json.loads(z.read("arsip.json"))
+            for member in z.infolist():
+                if member.filename.lower().endswith(".xlsx") and member.file_size<=200_000_000:
+                    obj=io.BytesIO(z.read(member));obj.name=member.filename;sources.append(obj)
+    if not sources:raise ValueError("Workbook input tidak ditemukan.")
+    return baca(sources,info,compatible),archive
+
+def komplit(data,r,cut,arch=None):
+    import pandas as pd,numpy as np
+    y,m=cut.year,cut.month
+    archive=arch or {}
+    linked=bool(archive) and str(cut)[:10]=="2026-11-30"
+    def grid(k):return archive[k]["rows"]
+    def sumcol(d,key,cols):
+        return d.groupby(key,as_index=False,dropna=False)[cols].sum(min_count=1)
+    def blanknum(x):
+        return pd.to_numeric(x.replace("",None),errors="coerce")
+    # Hasil bulanan bertanda seperti REKAP SITE, kemudian dibalik untuk KPI.
+    ser=r["Serap tahun"][["Area","Site","Tahun","Saldo","BulanIni"]].copy()
+    a=data["AwalSerap"].copy()
+    a["Tahun"]=blanknum(a.Tahun)
+    cols=["M"+str(j) for j in range(1,m)]
+    for c in cols:a[c]=blanknum(a[c])
+    if cols:ser=ser.merge(sumcol(a,["Area","Site","Tahun"],cols),how="left",on=["Area","Site","Tahun"])
+    target=data["Target"]
+    for level in ("site","area"):
+        keys=A if level=="site" else ["Area"]
+        tg=target.loc[target.Site.ne("") if level=="site" else target.Site.eq("")].copy()
+        frames=[]
+        for j in range(1,m+1):
+            u=ser[keys+["Tahun","Saldo"]].copy()
+            u["Bulan"]=j
+            u["Mutasi"]=ser["M"+str(j)] if j!=m else ser.BulanIni
+            frames.append(u)
+        panel=pd.concat(frames,ignore_index=True)
+        if level=="site":
+            d=panel.sort_values(A+["Tahun","Bulan"]).copy()
+            d["Akumulasi"]=d.groupby(A+["Tahun"]).Mutasi.cumsum()
+            d["SaldoAkhir"]=d.Saldo+d.Akumulasi
+            r["Serap per tahun beli"]=d
+        panel=sumcol(panel,keys+["Bulan"],["Saldo","Mutasi"])
+        tg=tg.melt(keys,["M"+str(j) for j in range(1,m+1)],"Bulan","Target")
+        tg["Bulan"]=tg.Bulan.str[1:].astype(int)
+        tg["Target"]=blanknum(tg.Target)
+        panel=panel.merge(sumcol(tg,keys+["Bulan"],["Target"]),on=keys+["Bulan"],how="outer").sort_values(keys+["Bulan"])
+        panel["RealisasiBulan"]=-panel.Mutasi
+        panel["Realisasi"]=panel.groupby(keys).RealisasiBulan.cumsum()
+        panel["SaldoAkhir"]=panel.Saldo-panel.Realisasi
+        panel["CapaianPct"]=100*panel.Realisasi/panel.Target.where(panel.Target>0)
+        panel["Skor"]=nilai(panel.Realisasi,panel.Target.fillna(0))
+        r["Tren serap "+level]=panel
+    # Hanya empat periode per bulan sesuai format sumber. Pertahankan sel kosong.
+    w=data["Tren"].copy().melt(["Gudang","Tahun"],var_name="Pekan",value_name="Saldo")
+    w["Tahun"]=blanknum(w.Tahun);w["Saldo"]=blanknum(w.Saldo)
+    w["Pekan"]=w.Pekan.str[1:].astype(int)
+    w["Bulan"]=(w.Pekan-1)//4+1
+    w["Minggu"]=(w.Pekan-1)%4+1
+    w=w[(w.Tahun<y)|((w.Tahun==y)&(w.Bulan<=m))]
+    w=sumcol(w,["Gudang","Tahun","Pekan","Bulan","Minggu"],["Saldo"]).sort_values(["Gudang","Tahun","Pekan"])
+    w["PerubahanRp"]=w.groupby(["Gudang","Tahun"]).Saldo.diff()
+    r["Tren mingguan"]=w
+    r["Mingguan sumber"]=data["Tren"].copy().replace("",np.nan)
+    r["Minimum"]=data["Minimum"].copy().replace("",np.nan)
+    mapping={"banjarmasin":"BANJARMASIN","berlian":"BJTI","teluklamong":"TTL"}
+    mi=data["Minimum"].melt(["Site"],var_name="Bulan",value_name="Ambang")
+    mi["Bulan"]=mi.Bulan.str[1:].astype(int);mi=mi[mi.Bulan<=m].copy()
+    mi["Gudang"]=mi.Site.map(lambda a:mapping.get(normal(a),str(a).strip().upper()))
+    mi["Ambang"]=blanknum(mi.Ambang)
+    mi=mi.merge(w.loc[(w.Tahun==y)&(w.Minggu==4),["Gudang","Bulan","Saldo"]],on=["Gudang","Bulan"],how="left")
+    mi["Dasar"]="Minggu IV"
+    current=r["Inventory"].groupby("Gudang").Nilai.sum()
+    mi.loc[mi.Bulan==m,"Saldo"]=mi.loc[mi.Bulan==m,"Gudang"].map(current)
+    mi.loc[mi.Bulan==m,"Dasar"]="MB5B"
+    mi["KekuranganRp"]=(mi.Ambang-mi.Saldo).clip(lower=0)
+    mi["Keterangan"]=np.select([mi.Ambang.isna(),mi.Saldo.isna(),mi.KekuranganRp.gt(0)],["Ambang belum diisi","Saldo tidak tersedia","Tinjau pengadaan"],default="Memenuhi ambang")
+    r["Kontrol minimum"]=mi
+    site=r["Mutasi site"].copy()
+    site["Rerata"]=(site.Saldo+site.AkhirITO)/2
+    site["Pengeluaran"]=-site.get("Penjualan",pd.Series(0,index=site.index))
+    site["Catatan"]=np.where(site.Rerata==0,"Rerata nol, ITO tidak dinilai","Rasio periode berjalan")
+    r["Perputaran site"]=site[["Area","Site","Saldo","Akhir","AkhirITO","Rerata","Pengeluaran","ITO","ITOSemua","Catatan"]]
+    # Angka bulanan nonpenyelenggara yang sudah ditutup disalin dari riwayat asli.
+    if linked:
+        lst=[]
+        for row in grid("5_4")[4:60]:
+            if not row[0] or not row[1]:continue
+            for j in range(1,m+1):
+                b=3*j
+                lst.append([row[0],row[1],j,*row[b-1:b+3]])
+        non=pd.DataFrame(lst,columns=A+["Bulan","Awal","PembelianExcel","PenyerapanExcel","Jumlah"])
+        r["Arsip non bulanan"]=non
+        past=non[non.Bulan<m]
+        now=r["Non site"][A+["Awal","PembelianExcel","PenyerapanExcel","Jumlah"]].assign(Bulan=m)
+        r["Histori non site"]=pd.concat([past,now],ignore_index=True)
+        r["Histori non area"]=sumcol(r["Histori non site"],["Area","Bulan"],["Awal","PembelianExcel","PenyerapanExcel","Jumlah"])
+        hist=[]
+        for i in range(5,16):
+            rows=grid("5_"+str(i));hdr=next(t for t in rows if "Material" in t)
+            ix=hdr.index("Area");k=hdr.index("Klasifikasi Umur")
+            for t in rows:
+                if not str(t[ix]).startswith("Area "):continue
+                hist.append([archive["5_"+str(i)]["sheet"],*t[ix:ix+4],t[k],t[k+1] if len(t)>k+2 else None,t[k+2] if len(t)>k+2 else t[k+1]])
+        r["Arsip non material"]=pd.DataFrame(hist,columns=["Sheet","Area","Site","Material","Nama","Umur","Qty","Nilai"])
+    # PLAN H1–H30 untuk paket asli 26 Nov sampai 25 Des. Tanggal diatur saat unggah.
+    start=pd.Timestamp(data.get("_mulai",dt.date(y,m,26)))
+    end=start+pd.Timedelta(days=29);cut_stamp=pd.Timestamp(cut)
+    pl=data["Plan"].copy();days=["H"+str(i) for i in range(1,31)]
+    for c in days:pl[c]=blanknum(pl[c])
+    pp=sumcol(pl,["Site","Material"],days)
+    pp["Rencana30"]=pp[days].sum(axis=1,min_count=1)
+    passed=max(0,min(30,(cut_stamp-start).days+1))
+    pp["JatuhTempo"]=pp[days[:passed]].sum(axis=1,min_count=1)
+    b=r["Transaksi"]
+    bb=b[b.Posting.between(start,min(end,cut_stamp))&b.Gerak.isin(["201","202","281","282"])].copy()
+    bb["Pakai"]=-bb.Qty
+    actual=sumcol(bb,["Site","Material","Unit"],["Pakai"])
+    q=r["Rencana"][A+["Material","Nama","Unit","Sisa"]].copy()
+    units=pd.concat([r["Inventory"][["Site","Material","Unit"]],b[["Site","Material","Unit"]]]).drop_duplicates()
+    units=units.groupby(["Site","Material"],as_index=False).Unit.agg(lambda a: a.iloc[0] if len(a)==1 else "Periksa satuan")
+    q=q.merge(pp[["Site","Material","Rencana30","JatuhTempo"]],on=["Site","Material"],how="outer")
+    q=q.merge(units.rename(columns={"Unit":"RefUnit"}),how="left",on=["Site","Material"])
+    q["Unit"]=q.RefUnit.fillna(q.Unit).fillna("Tidak tersedia")
+    q=q.drop(columns="RefUnit").merge(actual,on=["Site","Material","Unit"],how="left")
+    q["Pakai"]=q.Pakai.fillna(0).where(~q.Unit.isin(["Periksa satuan","Tidak tersedia"]) & (passed>0) & (start.year==y))
+    q["SelisihQty"]=q.Pakai-q.JatuhTempo
+    q["CapaianPct"]=100*q.Pakai/q.JatuhTempo.where(q.JatuhTempo>0)
+    q["Keterangan"]=np.select([q.Rencana30.isna(),q.JatuhTempo.isna(),q.Pakai.isna(),q.JatuhTempo.eq(0),q.SelisihQty.lt(0)],["Belum diisi","Belum dijadwalkan","Periksa sumber GI","Target nol","Di bawah rencana"],default="Tercapai")
+    q["Mulai"]=start.date().isoformat();q["Sampai"]=end.date().isoformat()
+    r["Monitor rencana"]=q
+    r["Jadwal asli"]=pl
+    r["Rencana baru"]=r["Rencana baru"].merge(pp[["Site","Material","Rencana30"]],on=["Site","Material"],how="left")
+    r["Rencana baru"].loc[r["Rencana baru"].Rencana30.isna(),days]=np.nan
+    r["Rencana baru"]=r["Rencana baru"].drop(columns="Rencana30")
+    r["Rencana"].loc[r["Rencana"][days].sum(axis=1).eq(0)&~r["Rencana"].set_index(["Site","Material"]).index.isin(pp[pp.Rencana30.notna()].set_index(["Site","Material"]).index),days]=np.nan
+    # Kontrol sumber dan rekonsiliasi per kelompok
+    tests=[]
+    def test(source,ref,metric,refval,web,tol=.01):
+        diff=web-refval if pd.notna(web) and pd.notna(refval) else np.nan
+        tests.append([source,ref,metric,refval,web,diff,"Belum tersedia" if pd.isna(diff) else "Cocok" if abs(diff)<=tol else "Selisih"])
+    if linked:
+        for j in range(4):
+            key="Area "+str(j+1)
+            k=r["Kinerja area"].set_index("Area").reindex([key]).iloc[0];t=grid("1_1")[72+j]
+            for col,label,ind,sign in [("O","Realisasi",14,-1),("AE","Target",30,1),("AV","Skor",47,1)]:
+                test("Penyerapan","REKAP NILAI SITE & AREA "+col+str(73+j),key+" "+label,t[ind]*sign if t[ind]!=None else None,k[label])
+            t=grid("5_4")[69+j];n=r["Non area"].set_index("Area").reindex([key]).iloc[0]
+            for c,k,ind in [("AH","PembelianExcel",33),("AI","PenyerapanExcel",34),("AJ","Jumlah",35),("AH","Pembelian",33),("AI","Penyerapan",34)]:
+                test("Nonpenyelenggara","PENYERAPAN BULANAN "+c+str(70+j),key+" "+k,t[ind],n[k])
+            a,b0,c=[(13,8,"I13"),(17,11,"L17"),(25,14,"O25"),(18,17,"R18")][j]
+            test("Monitoring","Pivot Persediaan "+c,key,grid("3_4")[a-1][b0],r["Inventory"].loc[r["Inventory"].Area==key,"Nilai"].sum())
+        for i in range(1,4):
+            name,amount=grid("2_5")[i][1:3]
+            test("Persediaan","Minimum Stock C"+str(i+1),name,amount,mi.loc[mi.Site.eq(name)&mi.Bulan.eq(4),"Ambang"].mean())
+        for i in range(1,12):
+            test("Monitoring","3. Mutasi Persediaan Z"+str(i+2),BULAN[i-1],grid("3_3")[i+1][25],r["Mutasi bulanan"].iloc[i-1].Akhir)
+        for i,label in enumerate(UMUR):
+            test("Umur","Update Dashboard Persediaan "+"QRSTU"[i]+"69",label,grid("4_3")[68][16+i],r["Umur"].loc[r["Umur"].Umur.eq(label),"Jumlah"].sum())
+        for j,t in enumerate(grid("3_3")[2:66],3):
+            if t[10] and isinstance(t[17],(float,int)):
+                test("Monitoring","3. Mutasi Persediaan R"+str(j),str(t[10])+" ITO",t[17],site.loc[site.Site==t[10],"ITO"].mean(),1e-6)
+        for j,t in enumerate(grid("1_1")[72:76],1):
+            for i in range(1,12):
+                z=r["Tren serap area"]
+                test("Penyerapan","REKAP NILAI SITE & AREA "+chr(68+i)+str(j+72),"Area "+str(j)+" "+BULAN[i-1],-t[i+3] if t[i+3]!=None else None,z.loc[(z.Area=="Area "+str(j))&(z.Bulan==i),"Realisasi"].mean())
+        for j in range(1,12):
+            for i in range(4):
+                n=r["Histori non area"];a="Area "+str(i+1)
+                z=n[(n.Area==a)&(n.Bulan==j)]
+                ref=grid("5_4")[69+i]
+                for ix,c in enumerate(["PembelianExcel","PenyerapanExcel","Jumlah"]):
+                    cno=3*j+ix+1
+                    let=chr(64+cno) if cno<27 else "A"+chr(64+cno-26)
+                    if j!=11:test("Nonpenyelenggara","PENYERAPAN BULANAN "+let+str(70+i),a+" "+BULAN[j-1]+" "+c,ref[cno-1],z[c].sum(min_count=1))
+        invref=pd.DataFrame(grid("4_5")[1:],columns=["Material","Nama","Unit","Plant","Qty","Nilai","Jenis","Kunci","Harga","Sisa","BedaQty","L"])
+        invref["Baris"]=invref.index+2
+        invref=invref[invref.Material.notna()]
+        rec=r["Semua selisih"]
+        match=rec.merge(invref[K+["Baris","BedaQty"]].rename(columns={"BedaQty":"KolomK"}),on=K,how="left")
+        r["Semua selisih"]=match
+        test("Umur","INV kolom K","Kunci tanpa pasangan",0,match.Baris.isna().sum())
+        test("Umur","INV kolom K","Beda kuantitas di atas toleransi",0,(match.KolomK-match.BedaQty).abs().gt(.000001).sum())
+        for i in range(1,12):
+            dat=grid("2_2")
+            ref=next((t for t in dat if t[3]=="Total" and t[4]==y),None)
+            if ref is not None:
+                z=w[(w.Bulan==i)&(w.Minggu==4)&(w.Tahun==y)]
+                if z.Saldo.notna().any():test("Persediaan","Data new · W"+str(i*4),BULAN[i-1]+" minggu IV",ref[i*4+4],z.Saldo.sum(min_count=1))
+    test("Internal","Saldo akhir mutasi","MB5B vs mutasi",r["Inventory"].Nilai.sum(),r["Mutasi bulanan"].iloc[-1].Akhir)
+    test("Internal","Umur","MB5B vs umur",r["Inventory"].Nilai.sum(),r["Umur"].Jumlah.sum())
+    r["Validasi"]=pd.DataFrame(tests,columns=["Sumber","Referensi","Indikator","Acuan","Web","Beda","Hasil"])
+    return r
+
+def arsip_sumber(archive):
+    import pandas as pd
+    if not archive:
+        st.info("Pakai paket ZIP November untuk melihat salinan nilai sumber.")
+        return
+    def label(k):return str(k.split("_")[0])+" · "+archive[k]["sheet"]
+    key=st.selectbox("Sheet Excel asli", [k for k in archive if archive[k]["rows"]],format_func=label)
+    a=archive[key]
+    st.caption(a["file"]+" · Salinan nilai terakhir yang disimpan. Filter atau koreksi input tidak mengubah arsip.")
+    def letter(n):
+        s=""
+        while n:
+            n,x=divmod(n-1,26);s=chr(65+x)+s
+        return s
+    d=pd.DataFrame(a["rows"])
+    d.columns=[letter(i+1) for i in range(len(d.columns))]
+    d.index+=1
+    term=st.text_input("Cari isi arsip",key="cari_arsip"+key).strip()
+    if term:d=d[d.fillna("").astype(str).apply(lambda c:c.str.contains(term,case=False,regex=False)).any(axis=1)]
+    st.dataframe(d.fillna("").astype(str),height=445,width="stretch")
+    st.caption("Nomor paling kiri mengikuti baris Excel. Arsip berisi nilai sel, tanpa objek grafik, rumus aktif atau format pivot.")
+    if st.button("Siapkan salinan nilai"):
+        st.download_button("Unduh nilai sheet",ekspor({"Nilai":d.rename_axis("Baris").reset_index()}),"Arsip_"+key+".xlsx")
+
+
 def main():
     st.set_page_config(page_title="BIMA | Monitoring persediaan", layout="wide")
     gaya()
@@ -2649,7 +3049,7 @@ def main():
     ss = st.session_state
 
     def reset():
-        for k in ("hasil", "data", "unduh", "pilihan", "nav", "cut", "sim"):
+        for k in ("hasil", "data", "archive","mulai","unduh", "pilihan", "nav", "cut", "sim"):
             ss.pop(k, None)
         ss.versi = ss.get("versi", 0) + 1
 
@@ -2658,7 +3058,7 @@ def main():
         html(
             '<div class="mast"><strong>BIMA</strong><span>Manajemen persediaan</span><small>'
             + ("Simulasi · " if ss.get("sim") else "")
-            + (periode(ss.cut) if ready else "Laporan bulanan · v5.0")
+            + (periode(ss.cut) if ready else "Laporan bulanan · v6.0")
             + "</small></div>"
         )
     if not ready:
@@ -2672,11 +3072,13 @@ def main():
                 "Tanggal posisi stok", dt.date(2026, 11, 30), format="DD/MM/YYYY"
             )
             files = st.file_uploader(
-                "File Excel", type=["xlsx"], accept_multiple_files=True
+                "Paket lengkap ZIP atau file Excel", type=["zip","xlsx"], accept_multiple_files=True
             )
             st.caption(
-                "Unggah satu file BIMA gabungan. Analisis pola pergerakan menggunakan Input_GI, Input_MP dan Input_ParamGI. File BIMA lama tetap bisa dipakai untuk laporan stok."
+                "Unggah satu file BIMA gabungan. Visualisasi FSN (F, M, S, N) menggunakan Input_GI, Input_MP dan Input_ParamGI. File BIMA lama tetap bisa dipakai untuk laporan stok."
             )
+            st.caption("Untuk perbandingan lima sumber, unggah Input_BIMA_2026-11-30.zip langsung tanpa diekstrak. Gunakan satu paket per periode.")
+            mulai=st.date_input("Tanggal H1 rencana 30 hari",dt.date(cut.year,cut.month,26),format="DD/MM/YYYY")
             kompatibel = st.checkbox(
                 "Mode kompatibilitas Excel",
                 help="Aktifkan jika nama sheet tidak dikenali. Pembacaan dapat memerlukan waktu lebih lama.",
@@ -2718,10 +3120,10 @@ def main():
             try:
                 with st.status("Membaca sumber data", expanded=True) as status:
                     cut = dt.date(2026, 11, 30) if demo else cut
-                    data = contoh() if demo else baca(files, st.write, kompatibel)
+                    data,archive = (contoh(),{}) if demo else baca_paket(files, st.write, kompatibel)
                     status.update(label="Menghitung saldo dan mencocokkan transaksi")
-                    result = hitung(data, cut)
-                    ss.update(data=data, hasil=result, cut=cut, sim=demo)
+                    result = hitung(data, cut,archive,mulai)
+                    ss.update(data=data,archive=archive,mulai=mulai, hasil=result, cut=cut, sim=demo)
                     status.update(
                         label="Laporan siap", state="complete", expanded=False
                     )
@@ -2742,15 +3144,21 @@ def main():
     if cut.day != calendar.monthrange(cut.year,cut.month)[1]:
         st.caption("Posisi stok belum mencapai akhir bulan.")
     st.markdown("<style>div[data-testid=stMainBlockContainer]{padding-top:3.1rem!important}div[data-testid=stVerticalBlock]{gap:.6rem}</style>",unsafe_allow_html=True)
+    if not ss.get("archive"):
+        st.caption("Tanpa arsip sumber. Untuk riwayat nonpenyelenggara dan validasi lima Excel, gunakan paket ZIP.")
+    elif str(cut)[:10]!="2026-11-30":
+        st.warning("Arsip pembanding hanya untuk 30 November 2026. Validasi lintas periode dinonaktifkan.")
     dashboard=ruang_data(r,cut)
-    components.html(dashboard,height=760,scrolling=True)
+    components.html(dashboard,height=1030,scrolling=True)
     with st.expander("Alat data dan unduhan"):
         st.caption("HTML mencakup data internal, termasuk kode, nama material dan nilai persediaan. Simpan di perangkat yang disetujui.")
         c1,c2=st.columns(2)
         c1.download_button("Simpan tampilan interaktif",dashboard.encode("utf-8"),f"BIMA_{cut}.html",mime="text/html")
         c2.button("Ganti data",on_click=reset)
-        mode=st.selectbox("Keperluan",["Pilih tindakan","Lihat tabel sumber dan hasil","Ekspor Excel","Koreksi input","Tabel pivot","Filter detail GI","Telusuri keputusan per material","Simpan animasi terminal","Simpan grafik batang","Template rencana penyerapan"])
-        if mode=="Lihat tabel sumber dan hasil":
+        mode=st.selectbox("Keperluan",["Pilih tindakan","Arsip lima Excel","Lihat tabel sumber dan hasil","Ekspor Excel","Koreksi input","Tabel pivot","Filter detail GI","Telusuri keputusan per material","Simpan animasi terminal","Simpan grafik batang","Template rencana penyerapan"])
+        if mode=="Arsip lima Excel":
+            arsip_sumber(ss.get("archive"))
+        elif mode=="Lihat tabel sumber dan hasil":
             detail(r,{"data":list(r)},"data")
         elif mode=="Ekspor Excel":
             unduh_excel(r,ss,cut)
@@ -2796,7 +3204,7 @@ def koreksi(ss,cut):
                         [df.iloc[:start], changes.fillna(""), df.iloc[start + 500 :]],
                         ignore_index=True,
                     )
-                    result = hitung(new, cut)
+                    result = hitung(new, cut,ss.get("archive"),ss.get("mulai"))
                     ss.data, ss.hasil = new, result
                     ss.versi = ss.get("versi", 0) + 1
                     ss.pop("unduh", None)
@@ -2844,6 +3252,10 @@ def detail(r, ops, nav):
         key="cari_" + n,
     )
     v = r[n]
+    if n in ("Semua selisih","Monitor rencana","Kontrol minimum","Validasi"):
+        c="Hasil" if n=="Validasi" else "Keterangan"
+        opts=st.multiselect("Status pemeriksaan",list(v[c].dropna().unique()),key="stat"+n)
+        if opts:v=v[v[c].isin(opts)]
     if n == "Minimum":
         st.info(
             "Sumber dari sheet Minimum Stock atau Input_Minimum. M4 berarti April dan M12 berarti Desember. Cek sel kosong di sumber sebelum menafsirkan angka nol."
@@ -2869,9 +3281,12 @@ def detail(r, ops, nav):
         if mask is not None:
             v = v[mask]
     st.caption(
-        f"{angka_id(len(v), 0)} baris  ·  Nilai dalam rupiah. Filter berlaku untuk tabel ini. Total mencakup semua halaman hasil filter."
+        f"{angka_id(len(v), 0)} baris  ·  Nilai uang dalam rupiah. Filter berlaku untuk tabel ini. Total mencakup semua halaman hasil filter."
     )
-    tampil(v, n)
+    if n in ["Semua selisih","Monitor rencana","Kontrol minimum","Validasi","Perputaran site","Arsip non material","Jadwal asli","Tren mingguan","Histori non area","Histori non site","Tren serap site","Tren serap area","Serap per tahun beli","Arsip non bulanan"]:
+        st.dataframe(v,width="stretch",hide_index=True,height=440)
+    else:
+        tampil(v,n)
     if len(v) and st.button("Siapkan CSV tabel terfilter"):
         csv = v.copy()
         for c in csv.select_dtypes(include=["object", "string"]):
